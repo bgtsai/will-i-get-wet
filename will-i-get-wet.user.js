@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.16.0
+// @version      1.16.1
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -120,6 +120,8 @@
     const RIBBON_SCAN_ALPHA = 0.28;
     const RIBBON_MIN_STEP_PX = 2;              // 投影後離上一點不到這麼遠就略過，點數少一個量級
     const RIBBON_FADE_MS = 150;                // 地圖一被操作就淡出
+    const SETTLE_LATE_MS = 100;                // 停穩計時器遲到超過這麼久＝整頁剛卡住過，重新等一次
+    const SETTLE_LATE_MAX = 5;                 // 最多連續重等幾次（電腦一直很忙時也要畫得出來）
     const MOVE_SETTLE_MS = 300;                // 地圖停下這麼久沒再動，才算移動結束（粗色帶可以開回來）
     // 拖動中網址的 @ 不更新，放開約 0.5 秒才更新（12 第④節實測）：
     // 最後一次操作後至少等這麼久，而且連續兩次輪詢網址都沒變，才重畫
@@ -3313,6 +3315,8 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         };
         P.useProgram = function (p) {
             const t0 = performance.now();
+            // 相機程式的參數送完（換下一個程式）才採用，不會拿到送到一半的小倍率
+            if (glr.pend && glr.pend.cam) { glr.cam = glr.pend.cam; glr.pend.cam = null; }
             if (p !== glr.prog && !glr.broken && visible(this)) {
                 try {
                     const s = sigOf(this, p);
@@ -3325,6 +3329,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                     if (GL_SIG_OVERLAYS.has(s) && !injected) {
                         injected = true;
                         try {
+                            noteCamera(this);   // 一定要在決定畫什麼之前：不然動起來的第一幀還會畫粗色帶
                             let m = rt.overlayMode();
                             if (m === 'redraw') { let ok = false; try { ok = routeRedraw(this); } catch (e2) { rt.env = null; warn('重畫路線：' + e2.message); } m = ok || rt.everOk ? 'marker' : 'all'; }
                             if (m === 'thick') { let ok = false; try { ok = routeRedraw(this, true); } catch (e2) { rt.env = null; warn('粗色帶：' + e2.message); } m = ok ? 'marker' : 'all'; }
@@ -3357,7 +3362,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 // 矩陣之後的 uniform1f 取最大的那個：停在 17 級時 Google 會換成同簽章的另一個程式，
                 // 先送 2^17 再送真正的倍率 2^25，只取第一個會把整條色帶縮成 1/256（路口一個小圈圈）
                 p.S = x;
-                glr.cam = { cx: p.c[0] + p.v[0], cy: p.c[1] + p.v[1], M: p.M, S: x, hi: p.c, lo: p.v };
+                p.cam = { cx: p.c[0] + p.v[0], cy: p.c[1] + p.v[1], M: p.M, S: x, hi: p.c, lo: p.v };
             }
             return orig.uniform1f.apply(this, arguments);
         };
@@ -3436,7 +3441,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     const RT_STENCIL_BIT = 0x80;       // 光暈「每個像素只畫一次」借用的模板位元（畫完清掉）
     const RT_MAX_COPY = 400000;        // 只複製這麼大以內的上傳（路線一次幾 KB；圖磚也會經過）
     const rt = {
-        curSig: '', glowDone: false, colorOk: true, routeDraws: 0, broken: '', glowBroken: '', emph: false, everOk: false, hover: false, moving: false, moveTimer: 0, lastCam: null,
+        curSig: '', glowDone: false, colorOk: true, routeDraws: 0, broken: '', glowBroken: '', emph: false, everOk: false, hover: false, moving: false, moveTimer: 0, lateTries: 0, flight: 0, flightSeq: 0, lastCam: null,
         subs: new Map(),                // 上傳的 offset → { bytes, ver }
         slices: new Map(),              // 繪製的 offset → 找到的那一段（快取）
         cls: new Map(),                 // offset → { ver, geo, k, mask }（mask：每段線段是不是我們的路線，null＝整批都不是）
@@ -4350,22 +4355,26 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         return Math.abs(b.cx - a.cx) * b.S > CAM_STILL_PX || Math.abs(b.cy - a.cy) * b.S > CAM_STILL_PX || Math.abs(b.S / a.S - 1) > CAM_STILL_ZOOM;
     }
 
+    /** 看這一幀的相機有沒有動 */
+    function noteCamera(gl) {
+        const cam = glr.cam;
+        // 只比畫到螢幕上的那幾幀：Google 載圖磚時會用別的相機畫進暫存畫布（framebuffer），拿來比會誤判成地圖在動
+        if (!cam || gl.__rrFb) return;
+        if (!rt.lastCam) rt.lastCam = cam;
+        else if (camMoved(rt.lastCam, cam)) { rt.lastCam = cam; markMapMoving(); }
+    }
+
     /** 在 Google 畫文字之前畫我們的色帶；所有改過的 GL 狀態都還原 */
     function glInject(gl, mode = 'all') {
         const cam = glr.cam;
-        // 只比畫到螢幕上的那幾幀：Google 載圖磚時會用別的相機畫進暫存畫布（framebuffer），拿來比會誤判成地圖在動
-        if (cam && !gl.__rrFb) {
-            const lc = rt.lastCam;
-            if (!lc) rt.lastCam = cam;
-            else if (camMoved(lc, cam)) { rt.lastCam = cam; markMapMoving(); }
-            glr.shown = { sc: glr.scene, emph: rt.emph };
-        }
+        if (cam && !gl.__rrFb) { glr.shown = wantShown(); glr.redrawTries = 0; }
         glr.frame++;
         glr.injectedAt = performance.now();
         if (glr.svgHold) { glr.svgHold = false; setTimeout(clearSvgRibbon, 0); }
         if (mode === 'glow') rt.glowDone = true;
         const sc = glr.scene;
         if (!cam || !sc || !sc.runs.length) return;
+        if (mode === 'marker' && rt.moving) return;   // 移動中只有路線換色，標記點也等停穩再畫
         if (!glEnsure(gl)) return;
         const canvas = gl.canvas;
         const cssW = canvas.clientWidth || canvas.width;
@@ -4633,10 +4642,36 @@ void main(){
         } catch (e) { /* 只影響重畫時機 */ }
     }
 
+    /**
+     * 停下 MOVE_SETTLE_MS 沒再動才算停穩。「這段時間沒看到新的一幀」不等於停了：
+     * 電腦忙著載圖磚時整頁會卡住幾百 ms，計時器照樣到期（2026-12-17 使用者 Chrome 實測：飛行途中就畫了粗色帶，
+     * 接著的「原地重畫」還打斷飛行，停在 16 級）。所以自己發動的飛行以 Google 說「飛完了」為準，
+     * 計時器遲到很多（＝剛剛整頁卡住）就重新等一次。
+     */
+    function armSettle() {
+        clearTimeout(rt.moveTimer);
+        const due = performance.now() + MOVE_SETTLE_MS;
+        rt.moveTimer = setTimeout(() => {
+            const late = performance.now() - due > SETTLE_LATE_MS && ++rt.lateTries <= SETTLE_LATE_MAX;
+            if (rt.flight || late) { armSettle(); return; }
+            rt.moving = false;
+            updateEmph();
+            if (glLive() && !glShownLatest()) glRequestRedraw();
+        }, MOVE_SETTLE_MS);
+    }
+
+    /** 我們發動的飛行結束（tok 不是目前這一趟就不理：已經被下一趟取代） */
+    function endFlight(tok = rt.flight) {
+        if (!rt.flight || tok !== rt.flight) return;
+        rt.flight = 0;
+        markMapMoving();        // 從現在起算停穩
+    }
+
     /** 地圖開始／仍在移動：粗色帶先關，停下 MOVE_SETTLE_MS 後才依滑鼠位置決定要不要開回來 */
     function markMapMoving() {
         clearTimeout(rt.moveTimer);
-        rt.moveTimer = setTimeout(() => { rt.moving = false; updateEmph(); }, MOVE_SETTLE_MS);
+        rt.lateTries = 0;
+        armSettle();
         if (!rt.moving) {
             rt.moving = true;
             if (glr.svgHold) { glr.svgHold = false; clearSvgRibbon(); }   // 不管滑鼠在哪，移動中一律不留 SVG 色帶
@@ -4645,12 +4680,15 @@ void main(){
     }
 
     /** 我們自己要移動地圖前：先關粗色帶，等 Google 畫出一幀不含粗色帶的畫面（最多 GL_REDRAW_WAIT_MS）再動 */
+    /** 回傳這一趟飛行的代號，飛完要 endFlight(代號) */
     async function quietBeforeMove() {
+        const tok = rt.flight = ++rt.flightSeq;
         markMapMoving();
-        if (!glLive()) return;
+        if (!glLive()) return tok;
         const f0 = glr.frame;
         glRequestRedraw(true);
         for (let t = 0; t < GL_REDRAW_WAIT_MS && glr.frame === f0; t += 16) await wait(16);
+        return tok;
     }
 
     function glRequestRedraw(force = false) {
@@ -4663,6 +4701,7 @@ void main(){
             const now = glr.redrawForce;
             glr.redrawPending = false; glr.redrawForce = false;
             if (glShownLatest()) return;
+            if (rt.moving && !now) return;      // 移動中 Google 自己每幀都在畫，停穩時會再檢查一次
             clearTimeout(glr.retryTimer);
             if (!now && performance.now() - glr.injectedAt < GL_BUSY_MS) {
                 // 只略過不補的話，地圖剛停下時常常就沒有下一幀了，舊內容會一直留著
@@ -4673,9 +4712,17 @@ void main(){
             if (!nudgeGoogle(now) && glr.tick) { glr.newFrame = true; glr.tick(t); }
             clearTimeout(glr.holdTimer);
             glr.holdTimer = setTimeout(() => {
-                if (glr.frame !== before || !state.active) return;
+                if (glr.frame !== before || !state.active || rt.moving) return;
+                // SVG 色帶是照網址的位置與級數畫的，網址比地圖慢更新（實測飛行後慢約 0.6 秒）：
+                // 這時畫會拿舊級數把整圈路線縮成一小圈疊在地圖上（2026-12-17）。
+                // 所以能請 Google 重畫時（換色成功過）一律不用 SVG，再請一次就好；真的要用也要先確定網址跟上了。
+                const canNudge = nativeCam.view && !nativeCam.nudgeBroken;
+                if ((rt.everOk && canNudge) || !urlMatchesMap()) {
+                    if ((glr.redrawTries = (glr.redrawTries || 0) + 1) <= GL_REDRAW_TRIES) glRequestRedraw();
+                    return;
+                }
                 // 滑鼠不在面板上、而且換色成功過：不拿粗的 SVG 色帶頂著（使用者要平常只看到換色、跟 Google 一樣粗）
-                if (rt.moving || (!rt.emph && rt.everOk)) return;
+                if (!rt.emph && rt.everOk) return;
                 glr.svgHold = true;
                 drawSvgRibbon();
             }, GL_REDRAW_WAIT_MS);
@@ -4684,8 +4731,33 @@ void main(){
 
     /** 畫面上最後一幀畫的，是不是目前該顯示的內容 */
     function glShownLatest() {
-        return !!glr.shown && glr.shown.sc === glr.scene && glr.shown.emph === rt.emph;
+        const a = glr.shown, b = wantShown();
+        return !!a && a.sc === b.sc && a.emph === b.emph && a.mark === b.mark;
     }
+    /** 目前該顯示的內容：哪一份色帶、粗不粗、標記點有沒有畫 */
+    function wantShown() {
+        return { sc: glr.scene, emph: rt.emph, mark: !!(glr.scene && glr.scene.marker) && !rt.moving };
+    }
+
+    /** 地圖真正的縮放級數（從 Google 這一幀的相機算）；拿不到回 null */
+    function glZoom() {
+        const c = glr.cam, cv = findMapCanvas();
+        if (!c || !cv || !cv.clientWidth) return null;
+        const k = c.M[15] / (cv.clientWidth / 2) / c.M[0];
+        return k > 0 ? Math.log2(c.S / k / 256) : null;
+    }
+
+    /** 網址的位置與級數跟地圖真正的一不一樣（拿不到相機時只能相信網址） */
+    function urlMatchesMap() {
+        const z = glZoom(), vp = readViewport();
+        if (z === null) return true;
+        if (!vp || Math.abs(vp.zoom - z) > URL_ZOOM_TOL) return false;
+        const p = projectToPixel(vp.lat, vp.lon, 0), f = Math.pow(2, z);
+        return Math.hypot(p.x - glr.cam.cx * 256, p.y - glr.cam.cy * 256) * f <= URL_CENTER_TOL_PX;
+    }
+    const URL_ZOOM_TOL = 0.05;         // 網址的級數只寫到小數兩位
+    const URL_CENTER_TOL_PX = 8;
+    const GL_REDRAW_TRIES = 12;        // 請 Google 重畫沒有回應時最多再請幾次（每次間隔 GL_REDRAW_WAIT_MS）
 
     /**
      * 請 Google 在原地重畫一幀（v1.16.0）。地圖靜止時只重跑它的 rAF 回呼是不會畫的，
@@ -4716,7 +4788,10 @@ void main(){
     /** 記住滑鼠有沒有按著；放開後如果畫面還不是最新的就補一次重畫 */
     function armPointerWatch() {
         const up = () => { if (!glr.pointerDown) return; glr.pointerDown = false; if (glLive() && !glShownLatest()) glRequestRedraw(); };
-        document.addEventListener('pointerdown', () => { glr.pointerDown = true; }, true);
+        // 使用者自己動地圖會中斷 Google 的飛行，不一定會通知「飛完了」→ 不再等它
+        const userTakesOver = e => { if (e.isTrusted && rt.flight && e.target === findMapCanvas()) endFlight(); };
+        document.addEventListener('pointerdown', e => { glr.pointerDown = true; userTakesOver(e); }, true);
+        document.addEventListener('wheel', userTakesOver, { capture: true, passive: true });
         for (const t of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(t, up, true);
         window.addEventListener('blur', up);
     }
@@ -5242,15 +5317,19 @@ void main(){
         try {
             const arr = cur.arr;
             // 高度跟縮放級數的關係用「目前鏡頭高度 ↔ 網址級數」換算（每級一半）
-            arr[0] = [arr[0][0] * Math.pow(2, vp.zoom - zoom), lon, lat];
+            // 級數優先用地圖真正的：網址剛飛完時還沒更新，拿來換算會飛到錯的級數
+            const z0 = glZoom();
+            arr[0] = [arr[0][0] * Math.pow(2, (z0 === null ? vp.zoom : z0) - zoom), lon, lat];
             const target = new cur.cam.constructor(arr);
             const keyBefore = viewportKey();
             const flow = nativeFlow();
+            const tok = rt.flight;
             const done = await new Promise(resolve => {
                 const timer = setTimeout(() => resolve(false), NATIVE_CAM_TIMEOUT_MS);
                 v.moveTo(target, null, { H: 0 }, flow, () => { clearTimeout(timer); resolve(true); });
             });
             if (!done) return false;
+            endFlight(tok);     // 已經飛到了；下面只是等網址更新
             lastSettled = await waitViewportSettled(keyBefore);
             writeDiag({ step: 'native-fly', target: [+lat.toFixed(5), +lon.toFixed(5), +zoom.toFixed(2)] });
             return true;
@@ -5281,12 +5360,20 @@ void main(){
         return { lat: ctr.lat, lon: ctr.lon, near };
     }
 
-    async function focusMapOn(lat, lon) {
+    const focusMapOn = (lat, lon) => withFlight(f => focusMapSteps(f, lat, lon));
+
+    /** 跑一趟飛行：不管怎麼結束（飛完、不用動、中途停手、出錯）都收掉「飛行中」 */
+    async function withFlight(steps) {
+        const f = { tok: 0 };
+        try { return await steps(f); } finally { if (f.tok) endFlight(f.tok); }
+    }
+
+    async function focusMapSteps(flight, lat, lon) {
         // 動畫要好幾秒：期間又點了別的格子，或離開路線地圖（進街景、點地點；見 applyPageMode），
         // 這一趟就停手——不然它會在街景裡繼續拖、把網址改回路線（v1.4.0 無頭測試抓到）
         const seq = ++state.focusSeq;
         const alive = () => seq === state.focusSeq;
-        await quietBeforeMove();   // 先把粗色帶關掉、確定畫面上已經沒有了才動（原生鏡頭與退路都一樣）
+        flight.tok = await quietBeforeMove();   // 先把粗色帶關掉、確定畫面上已經沒有了才動（原生鏡頭與退路都一樣）
         if (!alive()) return;
         // 先用 Google 自己的鏡頭動畫（一個連續動作、落點精準）：目標放在「可見區」（扣掉底部面板）中央，
         // 不是畫面中央（使用者 2026-12-02）。原生鏡頭不靠鍵盤縮放的錨點，所以可以自由選落點。
@@ -5447,8 +5534,10 @@ void main(){
         }
     }
 
-    async function fitRouteIntoView() {
-        await quietBeforeMove();
+    const fitRouteIntoView = () => withFlight(fitRouteSteps);
+
+    async function fitRouteSteps(flight) {
+        flight.tok = await quietBeforeMove();
         const view = state.view;
         const canvas = findMapCanvas();
         const vp = readViewport();
