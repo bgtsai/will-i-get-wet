@@ -3479,6 +3479,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         frameNo: 0,
         why: {},                        // 診斷：次數（頁面上 window.__rrRoute 讀得到）
         style: null,                    // Google 的兩張樣式貼圖（讀出來的像素，見 routeStyle）
+        pairRaw: new Map(),             // 樣式代號 → 上次看到的本體、外框位元組（recheckPairs 用）
         pairs: new Map(),               // 樣式代號（貼圖、w.xy）→ 「本體色/外框色」
         colorHits: 0,                   // 本體色對上選中路線顏色的次數
         colorMiss: 0,                   // 顏色沒對上、幾何卻像路線的組數（只在 colorHits 為 0 時累積）
@@ -3551,21 +3552,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 type !== this.UNSIGNED_BYTE || !(px instanceof Uint8Array) || px.length < w * h * 4 ||
                 x < 0 || y < 0 || x + w > W || y + h > H || this.__rrFlipY) { st.dirty = true; return; }
             for (let r = 0; r < h; r++) dst.set(px.subarray(r * w * 4, (r + 1) * w * 4), ((y + r) * W + x) * 4);
-            // 只有已經查過的樣式真的變了才每批重判（Google 縮放時常補新樣式，舊的大多不動；每次都重判會比整張重讀還慢）
-            let changed = false;
-            for (const [key, pOld] of rt.pairs) {
-                const kx = key >>> 16, ky = key & 65535;
-                // 先用座標篩掉沒被這次改到的樣式，只有可能變的才重組顏色字串（每秒上百次，逐一重算太慢）
-                if (isG) { if (kx < x || kx >= x + w || ky < y || ky >= y + h) continue; }
-                else {
-                    if (kx >= st.gw || ky >= st.gh) continue;
-                    const i = (ky * st.gw + kx) * 4, ppx = st.G[i + 1] + st.G[i + 2] * 256, r7 = 18 * st.G[i + 3] + 7;
-                    if (ppx < x || ppx >= x + w || ((r7 < y || r7 >= y + h) && (r7 + 3 < y || r7 + 3 >= y + h))) continue;
-                }
-                const pNew = stylePairAt(st, kx, ky);
-                if (pNew !== pOld) { rt.pairs.set(key, pNew); changed = true; }
-            }
-            if (changed) rt.styleVer++;
+            st.touched = true;      // 查過的樣式有沒有變，等下一次要畫線時一次查完（recheckPairs）：縮放時每秒上千次上傳，逐次查太慢
         };
         P.texImage2D = function () { texTouched.call(this); return o.texImage2D.apply(this, arguments); };
         P.texSubImage2D = function () {
@@ -3766,6 +3753,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         rt.progFrame = rt.frameNo;
         let T = performance.now();
         const lap = k => { pf('rd.' + k, T); T = performance.now(); };
+        if (rt.style && rt.style.touched) { recheckPairs(rt.style); lap('recheck'); }
         const prog = gl.__rrProg !== undefined ? gl.__rrProg : gl.getParameter(gl.CURRENT_PROGRAM);
         const L = routeLocs(gl, prog);
         if (L.v < 0 || L.l < 0 || !L.on) { rt.count('noLoc'); return 'fail'; }
@@ -4121,7 +4109,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 if (!G || !E) return null;
                 return (rt.style = { tg, te, G, E, gw, gh, ew, eh, dirty: false });
             };
-            if (!st || st.tg !== tg || st.te !== te || st.dirty) { st = load(); rt.pairs.clear(); rt.styleVer++; if (!st) return null; }
+            if (!st || st.tg !== tg || st.te !== te || st.dirty) { st = load(); rt.pairs.clear(); rt.pairRaw.clear(); rt.styleVer++; if (!st) return null; }
             return {
                 pairOf(x, y) {
                     const key = x * 65536 + y;
@@ -4138,6 +4126,24 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 miss() { if (!rt.colorHits && ++rt.colorMiss === RT_COLOR_MISS_MAX) rt.styleVer++; },
             };
         } catch (e) { rt.count('styleErr'); return null; }
+    }
+
+    /** 樣式貼圖改過之後：查過的樣式裡有任何一個真的變了，才讓每批重判（Google 縮放時常補新樣式，舊的大多不動） */
+    function recheckPairs(st) {
+        st.touched = false;
+        const G = st.G, E = st.E;
+        let changed = false;
+        for (const [key, pOld] of rt.pairs) {
+            // 先比原始位元組（本體、外框各 4 個），不同才重組顏色字串
+            const i = ((key & 65535) * st.gw + (key >>> 16)) * 4, px = G[i + 1] + G[i + 2] * 256, j = ((18 * G[i + 3] + 7) * st.ew + px) * 4, j2 = j + 12 * st.ew;
+            const a = (E[j] | E[j + 1] << 8 | E[j + 2] << 16 | E[j + 3] << 24), b = (E[j2] | E[j2 + 1] << 8 | E[j2 + 2] << 16 | E[j2 + 3] << 24);
+            const raw = rt.pairRaw.get(key);
+            if (raw && raw[0] === a && raw[1] === b && raw[2] === px) continue;
+            rt.pairRaw.set(key, [a, b, px]);
+            const pNew = stylePairAt(st, key >>> 16, key & 65535);
+            if (pNew !== pOld) { rt.pairs.set(key, pNew); changed = true; }
+        }
+        if (changed) rt.styleVer++;
     }
 
     /** 把一張貼圖整張讀出來（掛到暫時的 framebuffer 上 readPixels；畫面的 framebuffer 綁定會還原） */
@@ -4199,15 +4205,22 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
 
     /** 把一批線段依樣式（w.xy）分組，順便數每組的斷點（純函式，只跟資料有關） */
     function segGroups(bytes, n) {
-        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        // 一筆 20 bytes＝10 個 int16；直接用 16 位元的檢視讀，比 DataView 快（位址沒對齊才複製一份）
+        const al = bytes.byteOffset % 2 === 0;
+        const src = al ? bytes : bytes.slice(0, n * 20);
+        const D = new Int16Array(src.buffer, src.byteOffset, n * 10);
         const groups = new Map();
-        for (let i = 0; i < n; i++) {
-            const b = i * 20, key = dv.getUint16(b + 8, true) * 65536 + dv.getUint16(b + 10, true);
-            let g = groups.get(key);
-            if (!g) groups.set(key, g = { segs: [], breaks: 0, ex: 0, ey: 0 });
-            const sx = dv.getInt16(b, true), sy = dv.getInt16(b + 2, true);
+        let lastKey = -1, g = null;
+        for (let i = 0, o = 0; i < n; i++, o += 10) {
+            const key = (D[o + 4] & 65535) * 65536 + (D[o + 5] & 65535);
+            if (key !== lastKey) {
+                lastKey = key;
+                g = groups.get(key);
+                if (!g) groups.set(key, g = { segs: [], breaks: 0, ex: 0, ey: 0 });
+            }
+            const sx = D[o], sy = D[o + 1];
             if (g.segs.length && (Math.abs(sx - g.ex) > 1 || Math.abs(sy - g.ey) > 1)) g.breaks++;
-            g.ex = dv.getInt16(b + 4, true); g.ey = dv.getInt16(b + 6, true);
+            g.ex = D[o + 2]; g.ey = D[o + 3];
             g.segs.push(i);
         }
         return groups;
