@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.15.0
+// @version      1.16.0
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -29,6 +29,24 @@
 /* eslint-disable no-unused-vars */
 (function () {
     'use strict';
+
+    // -- Step aside for the debug shell --
+    // Only matters in the author's own browser, while the debug version of this script is running. Does nothing for everyone else.
+    if ((() => {
+        if (typeof __runDebugPayload === 'function') return false; // this copy is being run by the debug shell
+        const name = '會淋到雨嗎';
+        const key = `__debug_shell__:${name}`;
+        const debugShellAnswers = () => !document.dispatchEvent(new CustomEvent('debug-shell-ask', { detail: name, cancelable: true }));
+        if (debugShellAnswers()) return true;
+        let expected = false; // the shell may run later than this script; its marker means "I am coming"
+        try { expected = localStorage.getItem(key) === '1'; } catch { /* the site blocks localStorage */ }
+        if (!expected) {
+            document.addEventListener('debug-shell-here', (e) => { if (e.detail === name) e.preventDefault(); });
+            return false;
+        }
+        setTimeout(() => { if (!debugShellAnswers()) { localStorage.removeItem(key); location.reload(); } }, 1000); // it never came: go back to normal
+        return true;
+    })()) return;
 
     // @match 用 /maps* 而不是 /maps/*：後者要求路徑必須以「/maps/」開頭（含斜線），
     // 因此 https://www.google.com/maps 與 .../maps?entry=… 都不會注入。
@@ -3223,6 +3241,8 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     const GL_SIG_OVERLAYS = new Set(['1480/548', GL_SIG_TEXT, '548/378', '2506/739']);
     const GL_SIG_BLIT = '174/152';     // 靜止時把畫好的底圖貼上來（這種幀不會重算相機）
     const GL_SIG_ROUTE = '3092/964';   // 線條（道路＋導航路線）：每幀第二次上傳相機後的那幾次繪製＝導航路線
+    const CAM_STILL_PX = 0.25;         // 相機中心在畫面上差不到這麼多＝沒動
+    const CAM_STILL_ZOOM = 1e-4;       // 倍率差不到這個比例＝沒縮放
     const GL_BUSY_MS = 100;            // Google 這麼久內自己畫過，就不另外請它重畫
     const GL_GLOW_HALF_PX = 19;        // 光暈往外擴到離中心這麼遠（SVG 版：寬 24 的線再模糊 5）
     const GL_GLOW_FADE_FROM_PX = 4;    // 光暈從離中心這麼遠開始淡出
@@ -3307,6 +3327,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                         try {
                             let m = rt.overlayMode();
                             if (m === 'redraw') { let ok = false; try { ok = routeRedraw(this); } catch (e2) { rt.env = null; warn('重畫路線：' + e2.message); } m = ok || rt.everOk ? 'marker' : 'all'; }
+                            if (m === 'thick') { let ok = false; try { ok = routeRedraw(this, true); } catch (e2) { rt.env = null; warn('粗色帶：' + e2.message); } m = ok ? 'marker' : 'all'; }
                             glInject(this, m);
                         } catch (err) { glBreak('注入：' + err.message); }
                     }
@@ -3332,7 +3353,9 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         };
         P.uniform1f = function (loc, x) {
             const p = glr.pend;
-            if (p && cur && glr.sig.get(cur) === GL_SIG_CAM && p.M && p.S === undefined && visible(this)) {
+            if (p && cur && glr.sig.get(cur) === GL_SIG_CAM && p.M && (p.S === undefined || x > p.S) && visible(this)) {
+                // 矩陣之後的 uniform1f 取最大的那個：停在 17 級時 Google 會換成同簽章的另一個程式，
+                // 先送 2^17 再送真正的倍率 2^25，只取第一個會把整條色帶縮成 1/256（路口一個小圈圈）
                 p.S = x;
                 glr.cam = { cx: p.c[0] + p.v[0], cy: p.c[1] + p.v[1], M: p.M, S: x, hi: p.c, lo: p.v };
             }
@@ -3348,6 +3371,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         track('colorMask', (r, g, b, a) => { glr.cm = [r, g, b, a]; });
         track('depthMask', m => { glr.dm = m; });
         armRouteHook(P, visible);
+        armPointerWatch();
         try { w.__rrRoute = { get state() { return { ver: typeof GM_info !== "undefined" ? GM_info.script.version : "", patched: !!rt.patched, broken: rt.broken, glow: rt.glowBroken, subs: rt.subs.size, why: rt.why, diag: rt.diag, colorHits: rt.colorHits, colorMiss: rt.colorMiss, hover: rt.hover, moving: rt.moving, emph: rt.emph, everOk: rt.everOk }; }, get prof() { const o = {}; for (const k in PROF) o[k] = [Math.round(PROF[k][0]), PROF[k][1]]; return o; }, resetProf() { for (const k in PROF) delete PROF[k]; }, trace(on) { const t = glr.trace; glr.trace = on ? [] : null; return t; } }; } catch (e) { /* 只是診斷 */ }
         // 要求重畫：記下「執行時有畫地圖」的那個 rAF 回呼，之後再排一次。
         // 腳本是 document-start，Google 拿到的就是包過的這個 rAF。
@@ -3370,7 +3394,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     // ── 導航路線本體與光暈都用 Google 自己的線段（v1.7.0 本體、v1.9.0 光暈）──
     // 改寫線條程式（3092/964）的 shader（document-start 攔 shaderSource）：
     //  rrOn＝1：本體換色。多一個「每段線段一個值」的屬性 rrL（雨勢級數，4＝無資料），顏色查 rrF／rrO。
-    //  rrOn＝2：光暈。同一批線段再畫一次，寬度 ×rrGS、顏色 rrGC、不透明度依級數查 rrGA，片段 shader 從中線往外淡出。
+    //  rrOn＝2～4：粗色帶（光暈、外框、填色）。同一批線段再畫一次，寬度固定、光暈不透明度依級數查 rrGA。
     //   線段一段一段拼成，接頭會重疊；光暈半透明，重疊處會變深 → 用模板緩衝的一個位元，每個像素只畫一次。
     // 光暈形狀＝Google 的線（含轉角、接頭），不會像我們自己拉的帶子在急彎戳出尖刺（v1.6.x～1.8.x 的蜈蚣腳）。
     // 每段線段的端點：攔 Google 上傳線段資料的 bufferSubData（每筆 20 bytes，int16×4＝起訖點，世界座標＝k.xy＋D·k.w/16）。
@@ -3378,19 +3402,37 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     // 同一批裡的替代路線、街道照 Google 原色（每段級數 RT_LV_SKIP）。
     // 任何一步拿不到 → 那一幀照舊在上層畫整條自己的色帶，不會變成錯的顏色。
     const RT_ANCHOR = 's=texture2D(e,(G?S:R)+T*Q);';
-    // rrL＞4.5（RT_LV_SKIP）＝同一批裡不是我們路線的線段（替代路線、街道）：本體照 Google 原色，光暈那趟 s＝0（頂點 shader 後面看 s.a＝0 就收成一點）
+    // rrL＞4.5（RT_LV_SKIP）＝同一批裡不是我們路線的線段（替代路線、街道）：本體照 Google 原色，粗色帶那幾趟 s＝0（頂點 shader 後面看 s.a＝0 就收成一點）
+    // rrOn＞1.5＝粗色帶（v1.16.0）：2 光暈、3 外框、4 填色。線寬改成固定 rrGS px；每段帶兩端的顏色 rcA／rcB
+    // 與交界在這一段的哪裡（rrB＝級數 a、級數 b、交界位置 0～1，可超出範圍），片段 shader 在交界前後漸變。
+    // G＝Google 的外框那趟，形狀跟本體那趟一樣，粗色帶只用本體那趟畫。
     const RT_PATCH = 'float rl=clamp(rrL,0.,4.);int i0=int(floor(rl));int i1=int(min(floor(rl)+1.,4.));float rt=fract(rl);bool rk=rrL>4.5;' +
-        'if(rrOn>1.5){s=rk?vec4(0.):vec4(rrGC,mix(rrGA[i0],rrGA[i1],rt));}' +
+        'rcA=rrC(rrB.x);rcB=rrC(rrB.y);rcP=rrB.z;' +
+        'if(rrOn>1.5){s=(rk||G)?vec4(0.):vec4(1.);}' +
         'else if(rrOn>.5&&!rk){s.rgb=G?mix(rrO[i0],rrO[i1],rt):mix(rrF[i0],rrF[i1],rt);}';
     const RT_LV_SKIP = 5;
+    const RT_LV_NA = 4;                 // 無資料
     const RT_W_ANCHOR = 'Z=V*.5;';      // X＝線寬、Y＝半寬（之後用來撐開四邊形、算覆蓋率）
-    const RT_W_PATCH = 'if(rrOn>1.5){X*=rrGS;Y=X*.5;}';
-    const RT_VS_DECL = 'attribute float rrL;uniform float rrOn,rrGS;uniform vec3 rrF[5],rrO[5],rrGC;uniform float rrGA[5];void main(){';
+    const RT_W_PATCH = 'if(rrOn>1.5){X=rrGS;Y=X*.5;}';
+    const RT_VS_DECL = 'attribute float rrL;attribute vec3 rrB;uniform float rrOn,rrGS;uniform vec3 rrF[5],rrO[5],rrGC;uniform float rrGA[5];' +
+        'varying vec4 rcA,rcB;varying float rcP;' +
+        'vec4 rrC(float l){int i=int(clamp(l,0.,4.)+.5);return vec4(rrOn<2.5?rrGC:rrOn<3.5?rrO[i]:rrF[i],rrGA[i]);}void main(){';
     const RT_FS_ANCHOR = 'gl_FragColor=s;gl_FragColor.a*=J;';
-    // 片段：G＝離中線（負的裝置 px）、F＝.5－半寬（實測讀頂點 shader 推得）。光暈從中線往外淡出，輸出預乘色
-    const RT_FS_PATCH = RT_FS_ANCHOR + 'if(rrOn>1.5){float rd=clamp(-G/max(.5-F,1.),0.,1.);float ra=s.a*J*(1.-smoothstep(.12,1.,rd));' +
-        'if(ra<=.003)discard;gl_FragColor=vec4(s.rgb*ra,ra);}';
-    const RT_GLOW_SCALE = 3.2;         // 光暈寬＝Google 線寬 × 這個（15 級時約 38 px，跟原本 SVG 光暈差不多）
+    const RT_FS_DECL = 'uniform float rrOn,rrPR,rrRing;varying vec4 rcA,rcB;varying float rcP;void main(){';
+    // 片段：G＝離這一段（含圓頭）的距離（負的裝置 px）、u.x＝這一段長度（負的裝置 px）、t.x＝沿著這一段 0～1。輸出預乘色。
+    // 光暈淡出與掃描線的數值跟自己畫的色帶（GL_FS）一樣
+    const RT_FS_PATCH = RT_FS_ANCHOR + 'if(rrOn>1.5){vec4 rc=mix(rcA,rcB,clamp((rcP-t.x)*u.x/(' + RIBBON_BLEND_PX.toFixed(1) + '*rrPR)+.5,0.,1.));' +
+        'if(rrOn<2.5){float rd=-G/rrPR;if(rd>rrRing)discard;' +
+        'float ra=rc.a*(1.-smoothstep(' + GL_GLOW_FADE_FROM_PX.toFixed(1) + ',' + GL_GLOW_HALF_PX.toFixed(1) + ',rd));' +
+        'if(ra<=.003)discard;gl_FragColor=vec4(rc.rgb*ra,ra);}' +
+        'else{vec3 rq=rc.rgb;if(mod(floor(gl_FragCoord.y/rrPR),' + RIBBON_SCAN_PITCH_PX.toFixed(1) + ')<1.)rq*=' + (1 - GL_SCAN_DARKEN).toFixed(3) + ';' +
+        'gl_FragColor=vec4(rq*J,J);}}';
+    // 光暈由內往外分幾圈畫：轉角處同一個像素會被好幾段線蓋到，模板只認第一個畫到的；
+    // 先畫靠近中線的，才不會被隔壁那段的淡邊先佔走、在轉角留下缺口
+    const RT_GLOW_RINGS_PX = [5, 8, 11, 14, GL_GLOW_HALF_PX];
+    // 粗色帶的每一趟：[rrOn, 線寬 px]
+    const RT_PASS_GLOW = 2, RT_PASS_FRAME = 3, RT_PASS_FILL = 4;
+    const RT_PASS_WIDTH_PX = { [RT_PASS_GLOW]: GL_GLOW_HALF_PX * 2, [RT_PASS_FRAME]: RIBBON_FRAME_W_PX, [RT_PASS_FILL]: RIBBON_W_PX };
     const RT_STENCIL_BIT = 0x80;       // 光暈「每個像素只畫一次」借用的模板位元（畫完清掉）
     const RT_MAX_COPY = 400000;        // 只複製這麼大以內的上傳（路線一次幾 KB；圖磚也會經過）
     const rt = {
@@ -3423,7 +3465,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         overlayMode() {
             // v1.14.0：滑鼠在底部面板上（含收合成一條時）＝整條蓋上粗色帶（光暈＋掃描線），方便對照格子；
             // 不在面板上＝只換 Google 路線的顏色，粗細跟 Google 一樣，不畫粗色帶
-            if (this.emph) { if (this.routeDraws > 0 && this.colorOk) this.cacheScene = glr.scene; return 'all'; }
+            if (this.emph) { if (this.routeDraws > 0 && this.colorOk) this.cacheScene = glr.scene; return this.env && this.everOk ? 'thick' : 'all'; }
             if (this.routeDraws > 0 && this.colorOk) {
                 this.cacheScene = glr.scene;
                 // 第一次換色成功：開面板時用來頂著的粗 SVG 色帶收掉
@@ -3512,7 +3554,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                         .replace(RT_W_ANCHOR, RT_W_ANCHOR + RT_W_PATCH);
                 } else if (src.length === 964 && src.split(RT_FS_ANCHOR).length === 2 && src.split('void main(){').length === 2) {
                     glr.srcLen.set(sh, src.length); orig.set(sh, src);
-                    src = src.replace('void main(){', 'uniform float rrOn;void main(){').replace(RT_FS_ANCHOR, RT_FS_PATCH);
+                    src = src.replace('void main(){', RT_FS_DECL).replace(RT_FS_ANCHOR, RT_FS_PATCH);
                 }
             }
             return o.shaderSource.call(this, sh, src);
@@ -3530,6 +3572,21 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                     return o.compileShader.call(this, sh);
                 }
             }
+            return r;
+        };
+        // 改寫後的頂點與片段 shader 之間多了 varying，要兩支都改寫成功才連得起來。
+        // 連不起來（其中一支改寫失敗、或片段那支另外配了別的頂點 shader）→ 兩支都改回原文重連，Google 的畫面不會壞
+        const oLink = P.linkProgram;
+        P.linkProgram = function (pr) {
+            const r = oLink.apply(this, arguments);
+            try {
+                const mine = (this.getAttachedShaders(pr) || []).filter(sh => orig.has(sh));
+                if (mine.length && !this.getProgramParameter(pr, this.LINK_STATUS)) {
+                    if (mine.length === 2) { rt.broken = '路線 shader 連結失敗：' + this.getProgramInfoLog(pr); warn(rt.broken); }
+                    for (const sh of mine) { o.shaderSource.call(this, sh, orig.get(sh)); orig.delete(sh); o.compileShader.call(this, sh); }
+                    return oLink.apply(this, arguments);
+                }
+            } catch (e) { warn('路線 shader 連結檢查：' + e.message); }
             return r;
         };
         P.bindBuffer = function (t, b) {
@@ -3649,7 +3706,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         let L = rt.locs.get(prog);
         if (!L) {
             const u = n => gl.getUniformLocation(prog, n), a = n => gl.getAttribLocation(prog, n);
-            L = { v: a('v'), w: a('w'), x: a('x'), l: a('rrL'), on: u('rrOn'), F: u('rrF'), O: u('rrO'), k: u('k'),
+            L = { v: a('v'), w: a('w'), x: a('x'), A: a('A'), l: a('rrL'), b: a('rrB'), on: u('rrOn'), PR: u('rrPR'), ring: u('rrRing'), F: u('rrF'), O: u('rrO'), k: u('k'),
                 GC: u('rrGC'), GA: u('rrGA'), GS: u('rrGS'), pal: null };
             rt.locs.set(prog, L);
         }
@@ -3664,7 +3721,6 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         gl.uniform3fv(L.O, cols(pal.out, RAIN_NA_OUT));
         if (L.GC) gl.uniform3fv(L.GC, rgb01(pal.fill[2]));
         if (L.GA) gl.uniform1fv(L.GA, [...RIBBON_GLOW_ALPHA, 0]);
-        if (L.GS) glr.orig.uniform1f.call(gl, L.GS, RT_GLOW_SCALE);
         L.pal = pal;
     }
 
@@ -3673,6 +3729,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
      * 這一幀第一次認出路線時，先把上一幀記下的所有路線批次畫一次光暈（都在本體底下）。
      */
     function routeDraw(gl, ext, draw, mode, first, count, n) {
+        rt.progFrame = rt.frameNo;
         let T = performance.now();
         const lap = k => { pf('rd.' + k, T); T = performance.now(); };
         const prog = gl.__rrProg !== undefined ? gl.__rrProg : gl.getParameter(gl.CURRENT_PROGRAM);
@@ -3719,6 +3776,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         finally { unbindLevels(gl, ext, L, saved); glr.orig.uniform1f.call(gl, L.on, 0); }
         lap('draw');
         rt.routeDraws++;
+        rt.okFrame = rt.frameNo; rt.okCam = glr.cam;
         rt.count('ok');
         return 'done';
     }
@@ -3730,15 +3788,18 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     const curAct = gl => gl.__rrAct !== undefined ? gl.__rrAct : gl.getParameter(gl.ACTIVE_TEXTURE);
     function bindLevels(gl, ext, L, buf) {
         gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-        gl.enableVertexAttribArray(L.l);
-        gl.vertexAttribPointer(L.l, 1, gl.FLOAT, false, 0, 0);
-        ext.vertexAttribDivisorANGLE(L.l, 1);
+        for (const [l, size, off] of [[L.l, 1, 0], [L.b, 3, 4]]) {
+            if (l < 0) continue;
+            gl.enableVertexAttribArray(l);
+            gl.vertexAttribPointer(l, size, gl.FLOAT, false, RT_LV_FLOATS * 4, off);
+            ext.vertexAttribDivisorANGLE(l, 1);
+        }
     }
     function unbindLevels(gl, ext, L, saved) {
-        ext.vertexAttribDivisorANGLE(L.l, 0);
-        gl.disableVertexAttribArray(L.l);
+        for (const l of [L.l, L.b]) { if (l < 0) continue; ext.vertexAttribDivisorANGLE(l, 0); gl.disableVertexAttribArray(l); }
         gl.bindBuffer(gl.ARRAY_BUFFER, saved);
     }
+    const RT_LV_FLOATS = 4;            // 每段線段：級數（換色用）＋ 級數 a、級數 b、交界位置（粗色帶用）
 
     /** 每批線段的級數緩衝：線段對到路線哪個點只算一次（跟形狀有關），換欄只重查級數 */
     function routeLevelBuf(gl, off, sub, n, k, sc, geo, mask) {
@@ -3746,12 +3807,11 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         if (!e) { e = { buf: gl.createBuffer() }; rt.bufs.set(off, e); }
         if (e.ver !== sub.ver || e.geo !== geo || e.n !== n || e.start !== rt.lastIdx || e.mask !== mask) {
             const m = matchSegments(sub.bytes, n, k, geo, rt.lastIdx, mask);
-            Object.assign(e, { ver: sub.ver, geo, n, mask, start: rt.lastIdx, idx: m.idx, end: m.end, sc: null });
+            Object.assign(e, { ver: sub.ver, geo, n, mask, start: rt.lastIdx, idx: m.idx, end: m.end, sc: null, along: segmentsAlong(sub.bytes, n, k, geo, m.idx) });
         }
         rt.lastIdx = e.end;
         if (e.sc !== sc) {
-            const lv = levelsOfPoints(sc, geo), levels = new Float32Array(n);
-            for (let i = 0; i < n; i++) levels[i] = e.idx[i] < 0 ? RT_LV_SKIP : lv[e.idx[i]];
+            const levels = segmentLevels(levelsOfPoints(sc, geo), geo, e.idx, e.along, n);
             const saved = gl.__rrAb !== undefined ? gl.__rrAb : gl.getParameter(gl.ARRAY_BUFFER_BINDING);
             gl.bindBuffer(gl.ARRAY_BUFFER, e.buf);
             gl.bufferData(gl.ARRAY_BUFFER, levels, gl.DYNAMIC_DRAW);
@@ -3763,38 +3823,39 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
 
     /**
      * 用 Google 的路線程式，把最近看到的每一批導航路線線段（含這一批）再畫一次。
-     * pass＝2：光暈（模板位元讓每像素只畫一次，接頭重疊不會變深，畫完清掉這個位元）；pass＝1：本體換色。
-     * 每批的線段資料在同一個緩衝裡、只差 offset：暫時把 v／w／x 三個屬性指到那一批、k 換成那一批的，畫完還原。
+     * pass＝1：照 Google 的粗細換色；2～4：粗色帶的光暈、外框、填色（光暈用模板位元讓每像素只畫一次，接頭重疊不會變深，畫完清掉這個位元）。
+     * 呼叫前要先換到我們自己的 VAO（routeRedraw）：每批把 v／w／x 三個屬性指到那一批、k 換成那一批的。
      */
-    function drawRouteBatches(gl, ext, draw, prog, L, mode, count, pass) {
-        for (const [off, b] of rt.batches) if (rt.frameNo - b.frame > 2 && pass === 2 && !rt.inRedraw) rt.batches.delete(off);
-        const list = [...rt.batches.entries()];
+    function drawRouteBatches(gl, E, pass) {
+        const { ext, draw, prog, L, mode, count } = E;
+        // 只畫最近一次有畫路線的那一幀看到的批次：更早的是別的縮放級、別的位置留下的，緩衝可能已經換成別的線
+        const list = [...rt.batches.entries()].filter(([, b]) => b.frame === rt.okFrame);
         if (!list.length) return 0;
+        const glow = pass === RT_PASS_GLOW, thick = pass >= RT_PASS_GLOW;
         const savedIdx = rt.lastIdx;
         const sc = glr.scene, geo = routeGeo(sc);
-        const am = glr.attrs.get(gl.__rrVao || gl);
-        const ptr = l => (am && am[l]) ? { b: am[l].buf, o: am[l].off, s: am[l].size, t: am[l].type, n: am[l].norm, st: am[l].stride } : ({ b: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING),
-            o: gl.getVertexAttribOffset(l, gl.VERTEX_ATTRIB_ARRAY_POINTER),
-            s: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_SIZE), t: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_TYPE),
-            n: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED), st: gl.getVertexAttrib(l, gl.VERTEX_ATTRIB_ARRAY_STRIDE) });
-        const P = [L.v, L.w, L.x].map(l => (l >= 0 ? { l, ...ptr(l) } : null));
-        if (P[0] === null || !P[0].b) throw new Error('讀不到線段屬性');
         const kNow = glr.u4.get(L.k) || gl.getUniform(prog, L.k);
         const savedAB = curAB(gl);
         const S = rt.stencil, sOn = isOn(gl, gl.STENCIL_TEST), bOn = isOn(gl, gl.BLEND);
         const bs = glr.bs || [gl.ONE, gl.ZERO, gl.ONE, gl.ZERO], be = glr.be || [gl.FUNC_ADD, gl.FUNC_ADD];
         let drawn = 0;
         try {
-            if (pass === 2) {
+            if (glow) {
                 gl.enable(gl.STENCIL_TEST);
                 gl.stencilMask(RT_STENCIL_BIT);
                 gl.stencilFunc(gl.NOTEQUAL, RT_STENCIL_BIT, RT_STENCIL_BIT);
                 gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+            } else if (thick) gl.disable(gl.STENCIL_TEST);
+            if (thick) {
                 gl.enable(gl.BLEND);
                 gl.blendEquation(gl.FUNC_ADD);
                 gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+                glr.orig.uniform1f.call(gl, L.GS, RT_PASS_WIDTH_PX[pass]);
+                glr.orig.uniform1f.call(gl, L.PR, gl.canvas.width / (gl.canvas.clientWidth || gl.canvas.width));
             }
             glr.orig.uniform1f.call(gl, L.on, pass);
+            for (const ring of glow ? RT_GLOW_RINGS_PX : [0]) {
+            if (glow) glr.orig.uniform1f.call(gl, L.ring, ring);
             rt.lastIdx = 0;
             for (const [off, b] of list) {
                 const sub = findSub(b.buf, off, b.n * 20);
@@ -3802,29 +3863,21 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 const e = routeLevelBuf(gl, off, sub, b.n, b.k, sc, geo, b.mask);
                 // 用這一批自己的緩衝：offset 在不同緩衝會重複，拿目前綁的緩衝去畫別批的 offset 會畫出別的線段
                 // （2026-12-09 實機：光暈畫到山上的溪流、沒有本體的光暈片段）
-                P.forEach(p => {
-                    if (!p) return;
-                    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf || p.b);
-                    gl.vertexAttribPointer(p.l, p.s, p.t, p.n, p.st, off + (p.o - P[0].o));
-                });
+                gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+                for (const p of E.seg) gl.vertexAttribPointer(p.l, p.size, p.type, p.norm, p.stride, off + (p.off - E.seg[0].off));
                 gl.uniform4fv(L.k, b.k);
                 bindLevels(gl, ext, L, e.buf);
                 draw.call(ext, mode, 0, count, b.n);
-                ext.vertexAttribDivisorANGLE(L.l, 0);
-                gl.disableVertexAttribArray(L.l);
+                unbindLevels(gl, ext, L, savedAB);
                 drawn++;
             }
-            if (pass === 2) gl.clear(gl.STENCIL_BUFFER_BIT);       // stencilMask 只開這個位元，只清它
+            }
+            if (glow) gl.clear(gl.STENCIL_BUFFER_BIT);       // stencilMask 只開這個位元，只清它
         } finally {
             glr.orig.uniform1f.call(gl, L.on, 0);
-            P.forEach(p => {
-                if (!p) return;
-                gl.bindBuffer(gl.ARRAY_BUFFER, p.b);
-                gl.vertexAttribPointer(p.l, p.s, p.t, p.n, p.st, p.o);
-            });
             gl.bindBuffer(gl.ARRAY_BUFFER, savedAB);
             gl.uniform4fv(L.k, kNow);
-            if (pass === 2) {
+            if (thick) {
                 gl.stencilMask(S.mask);
                 gl.stencilFunc(S.func[0], S.func[1], S.func[2]);
                 gl.stencilOp(S.op[0], S.op[1], S.op[2]);
@@ -3836,10 +3889,6 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             rt.lastIdx = savedIdx;
         }
         return drawn;
-    }
-
-    function routeGlow(gl, ext, draw, prog, L, mode, count) {
-        return drawRouteBatches(gl, ext, draw, prog, L, mode, count, 2);
     }
 
     /** 記下 Google 畫導航路線時的環境（程式、VAO、貼圖），靜止幀要自己用它重畫 */
@@ -3857,17 +3906,27 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             gl.activeTexture(act);
             return r;
         })();
-        rt.env = { gl, ext, draw, prog, L, mode, count, vao: curVao(gl, vx), tex };
+        // 屬性的設定整份記下來，重畫時放進我們自己的 VAO：靜止時 Google 的 VAO 裡這幾個屬性已經關掉了
+        // （2026-12-17 實測只剩 v 開著），直接沿用會畫出空的、也沒有錯誤訊息
+        const am = glr.attrs.get(gl.__rrVao || gl) || [];
+        const seg = [L.v, L.w, L.x].map(l => am[l] && { l, ...am[l] }), corner = am[L.A];
+        if (!corner || seg.some(p => !p)) { rt.env = null; rt.count('noAttr'); return; }
+        const old = rt.env && rt.env.gl === gl ? rt.env.vao : null;
+        rt.env = { gl, ext, draw, prog, L, mode, count, tex, seg, corner, vao: old || vx.createVertexArrayOES() };
     }
 
     /**
      * 靜止幀（Google 只貼快取底圖、沒重畫路線）而色帶換了（例如指到別欄）：
      * 用 Google 的路線程式和形狀，自己在貼上的底圖上重畫一次光暈＋本體。相機沒動，程式裡的相機 uniform 還是對的。
+     * thick＝畫粗色帶（光暈→外框→填色，滑鼠在面板上時；v1.16.0）。以前粗色帶是自己用取樣的折線拉的帶子，
+     * 急轉彎會戳出尖刺、也跟 Google 的線對不齊；用 Google 自己的線段加粗就沒有這兩個問題。
      * 成功回 true；畫不了（還沒記到環境）回 false，改用自己的色帶頂著。
      */
-    function routeRedraw(gl) {
+    function routeRedraw(gl, thick = false) {
         const E = rt.env;
-        if (!E || E.gl !== gl || !rt.batches.size || rt.broken) return false;
+        if (!E || E.gl !== gl || !rt.batches.size || rt.broken || !glr.scene) return false;
+        // Google 後來畫過線條、裡面沒有我們的路線、而且地圖真的移動過＝路線不在畫面上，沒有東西要畫
+        if (rt.progFrame !== rt.okFrame && camMoved(rt.okCam, glr.cam)) return true;
         const vx = glr.vaoExt;
         const sv = { prog: gl.getParameter(gl.CURRENT_PROGRAM), vao: gl.getParameter(vx.VERTEX_ARRAY_BINDING_OES),
             act: gl.getParameter(gl.ACTIVE_TEXTURE), depth: gl.isEnabled(gl.DEPTH_TEST), blend: gl.isEnabled(gl.BLEND),
@@ -3879,6 +3938,12 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         try {
             glr.orig.useProgram.call(gl, E.prog);
             vx.bindVertexArrayOES(E.vao);
+            const ab = curAB(gl);
+            for (const p of E.seg) { gl.enableVertexAttribArray(p.l); E.ext.vertexAttribDivisorANGLE(p.l, 1); }
+            gl.bindBuffer(gl.ARRAY_BUFFER, E.corner.buf);
+            gl.enableVertexAttribArray(E.L.A);
+            gl.vertexAttribPointer(E.L.A, E.corner.size, E.corner.type, E.corner.norm, E.corner.stride, E.corner.off);
+            gl.bindBuffer(gl.ARRAY_BUFFER, ab);
             E.tex.forEach(([un, t]) => { gl.activeTexture(gl.TEXTURE0 + un); gl.bindTexture(gl.TEXTURE_2D, t); });
             gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
             routeUniforms(gl, E.L, glr.scene.pal);
@@ -3893,8 +3958,8 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             gl.enable(gl.BLEND);
             gl.blendEquation(gl.FUNC_ADD);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            drawRouteBatches(gl, E.ext, E.draw, E.prog, E.L, E.mode, E.count, 1);
-            rt.count('redraw');
+            for (const pass of thick ? [RT_PASS_GLOW, RT_PASS_FRAME, RT_PASS_FILL] : [1]) drawRouteBatches(gl, E, pass);
+            rt.count(thick ? 'thick' : 'redraw');
             return true;
         } finally {
             rt.inRedraw = false;
@@ -4166,6 +4231,66 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         return { idx, end: last };
     }
 
+    /** 路線每個點離起點多遠（世界單位），跟 routeGeo 的點一一對應 */
+    function routeDist(geo) {
+        if (!geo.dist) {
+            const d = geo.dist = new Float64Array(geo.pts.length);
+            for (let i = 1; i < d.length; i++) d[i] = d[i - 1] + Math.hypot(geo.pts[i][0] - geo.pts[i - 1][0], geo.pts[i][1] - geo.pts[i - 1][1]);
+        }
+        return geo.dist;
+    }
+
+    /** 每段線段在路線上的位置（純函式，跟雨勢無關）：[中點離起點多遠, 長度（跟路線反方向為負）] × n */
+    function segmentsAlong(bytes, n, k, geo, idx) {
+        const pts = geo.pts, dist = routeDist(geo), out = new Float64Array(n * 2);
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        for (let i = 0; i < n; i++) {
+            const j = idx[i];
+            if (j < 0) continue;
+            const b = i * 20, [x, y] = segMid(dv, i, k);
+            const vx = (dv.getInt16(b + 4, true) - dv.getInt16(b, true)) * k[3] / 16, vy = (dv.getInt16(b + 6, true) - dv.getInt16(b + 2, true)) * k[3] / 16;
+            // 中點投影到最近點前後那兩段折線，取較近的
+            let best = Infinity, s = dist[j], dir = 1;
+            for (const q of [j, j + 1]) {
+                if (q < 1 || q >= pts.length) continue;
+                const A = pts[q - 1], B = pts[q], dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy;
+                if (!L2) continue;
+                const t = Math.max(0, Math.min(1, ((x - A[0]) * dx + (y - A[1]) * dy) / L2));
+                const d = Math.hypot(A[0] + dx * t - x, A[1] + dy * t - y);
+                if (d < best) { best = d; s = dist[q - 1] + (dist[q] - dist[q - 1]) * t; dir = dx * vx + dy * vy < 0 ? -1 : 1; }
+            }
+            out[i * 2] = s; out[i * 2 + 1] = dir * Math.hypot(vx, vy);
+        }
+        return out;
+    }
+
+    /**
+     * 每段線段要給 shader 的值（純函式）：[級數, 級數 a, 級數 b, 交界位置] × n。
+     * 交界位置＝最近的級數交界在這一段的哪裡（0＝起點、1＝終點，可以超出範圍）；a 是起點那側、b 是終點那側的級數。
+     * 這樣交界前後的漸變跨過好幾段短線也接得起來，而且跟縮放無關。碰到「無資料」不漸變（跟原本一樣硬接）。
+     */
+    function segmentLevels(lv, geo, idx, along, n) {
+        const dist = routeDist(geo), cuts = [];
+        for (let i = 1; i < lv.length; i++) if (lv[i] !== lv[i - 1]) cuts.push({ s: dist[i - 1], from: lv[i - 1], to: lv[i] });
+        const out = new Float32Array(n * RT_LV_FLOATS);
+        for (let i = 0; i < n; i++) {
+            const o = i * RT_LV_FLOATS;
+            if (idx[i] < 0) { out[o] = RT_LV_SKIP; continue; }
+            const own = lv[idx[i]], s = along[i * 2], len = along[i * 2 + 1];
+            out[o] = out[o + 1] = out[o + 2] = own;
+            if (!cuts.length || !len) continue;
+            let lo = 0, hi = cuts.length - 1;
+            while (lo < hi) { const m = (lo + hi) >> 1; if (cuts[m].s < s) lo = m + 1; else hi = m; }
+            if (lo > 0 && s - cuts[lo - 1].s < cuts[lo].s - s) lo--;
+            const c = cuts[lo];
+            if (c.from === RT_LV_NA || c.to === RT_LV_NA) continue;
+            out[o + 1] = len > 0 ? c.from : c.to;
+            out[o + 2] = len > 0 ? c.to : c.from;
+            out[o + 3] = (c.s - s) / len + 0.5;
+        }
+        return out;
+    }
+
     /** 路線每個點的級數（4＝無資料），跟 routeGeo 的點一一對應 */
     function levelsOfPoints(sc, geo) {
         if (sc.lvPts && sc.lvGeo === geo) return sc.lvPts;
@@ -4216,14 +4341,24 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         return true;
     }
 
+    /**
+     * 兩組相機在畫面上差不差得出來。不能用「數字不同」判斷：請 Google 在原地重畫時，
+     * 倍率會差在小數第九位，當成移動的話粗色帶會關掉再開、沒完沒了
+     */
+    function camMoved(a, b) {
+        if (!a || !b) return a !== b;
+        return Math.abs(b.cx - a.cx) * b.S > CAM_STILL_PX || Math.abs(b.cy - a.cy) * b.S > CAM_STILL_PX || Math.abs(b.S / a.S - 1) > CAM_STILL_ZOOM;
+    }
+
     /** 在 Google 畫文字之前畫我們的色帶；所有改過的 GL 狀態都還原 */
     function glInject(gl, mode = 'all') {
         const cam = glr.cam;
         // 只比畫到螢幕上的那幾幀：Google 載圖磚時會用別的相機畫進暫存畫布（framebuffer），拿來比會誤判成地圖在動
         if (cam && !gl.__rrFb) {
             const lc = rt.lastCam;
-            if (lc && (lc.cx !== cam.cx || lc.cy !== cam.cy || lc.S !== cam.S)) markMapMoving();
-            rt.lastCam = cam;
+            if (!lc) rt.lastCam = cam;
+            else if (camMoved(lc, cam)) { rt.lastCam = cam; markMapMoving(); }
+            glr.shown = { sc: glr.scene, emph: rt.emph };
         }
         glr.frame++;
         glr.injectedAt = performance.now();
@@ -4245,7 +4380,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         // 連續縮放中跨過半級：250 ms 內重建過就先沿用（放大縮小只是線段間距跟著變，看不出來），停下來再重建，
         // 免得縮放途中卡一下（長路線重建一次可達上百 ms）
         if (same && (Math.abs(z - bm.z) <= 0.5 || performance.now() - bm.at < 250)) {
-            if (Math.abs(z - bm.z) > 0.5) glRequestRedraw();
+            if (Math.abs(z - bm.z) > 0.5) { glr.shown = null; glRequestRedraw(); }
             verts = bm.verts;
         } else {
             const o = sc.runs[0].pts[0];
@@ -4495,9 +4630,6 @@ void main(){
             // 移動中的那種錯位殘影由 markMapMoving 負責收（v1.14.2 使用者截圖）
             if (!on && rt.everOk && glr.svgHold) { glr.svgHold = false; clearSvgRibbon(); }
             glRequestRedraw();
-            // Google 剛畫過時 glRequestRedraw 會略過（等它自然的下一幀）；地圖剛停下常常就沒有下一幀了 → 補請一次
-            const f0 = glr.frame;
-            setTimeout(() => { if (glr.frame === f0) glRequestRedraw(); }, GL_BUSY_MS + 50);
         } catch (e) { /* 只影響重畫時機 */ }
     }
 
@@ -4517,20 +4649,28 @@ void main(){
         markMapMoving();
         if (!glLive()) return;
         const f0 = glr.frame;
-        glRequestRedraw();
+        glRequestRedraw(true);
         for (let t = 0; t < GL_REDRAW_WAIT_MS && glr.frame === f0; t += 16) await wait(16);
     }
 
-    function glRequestRedraw() {
-        // 同一幀只請一次；Google 最近才自己畫過（地圖在動）就不請——它下一幀自然會畫新內容。
+    function glRequestRedraw(force = false) {
+        // 同一幀只請一次；Google 最近才自己畫過（地圖在動）就晚點再看——它下一幀通常自然會畫新內容。
         // 在 Google 自己的幀之外多叫它畫，會讓它的縮放動畫走太快、定位跑掉（v1.6.0 實機）。
+        if (force) glr.redrawForce = true;
         if (glr.redrawPending || !glr.nativeRaf) return;
         glr.redrawPending = true;
         glr.nativeRaf(t => {
-            glr.redrawPending = false;
-            if (performance.now() - glr.injectedAt < GL_BUSY_MS) return;
+            const now = glr.redrawForce;
+            glr.redrawPending = false; glr.redrawForce = false;
+            if (glShownLatest()) return;
+            clearTimeout(glr.retryTimer);
+            if (!now && performance.now() - glr.injectedAt < GL_BUSY_MS) {
+                // 只略過不補的話，地圖剛停下時常常就沒有下一幀了，舊內容會一直留著
+                glr.retryTimer = setTimeout(glRequestRedraw, GL_BUSY_MS + 20);
+                return;
+            }
             const before = glr.frame;
-            if (glr.tick) { glr.newFrame = true; glr.tick(t); }
+            if (!nudgeGoogle(now) && glr.tick) { glr.newFrame = true; glr.tick(t); }
             clearTimeout(glr.holdTimer);
             glr.holdTimer = setTimeout(() => {
                 if (glr.frame !== before || !state.active) return;
@@ -4540,6 +4680,45 @@ void main(){
                 drawSvgRibbon();
             }, GL_REDRAW_WAIT_MS);
         });
+    }
+
+    /** 畫面上最後一幀畫的，是不是目前該顯示的內容 */
+    function glShownLatest() {
+        return !!glr.shown && glr.shown.sc === glr.scene && glr.shown.emph === rt.emph;
+    }
+
+    /**
+     * 請 Google 在原地重畫一幀（v1.16.0）。地圖靜止時只重跑它的 rAF 回呼是不會畫的，
+     * 旗標改了、畫面上的粗色帶卻擦不掉；叫它的鏡頭「移到」同一個位置（不跑動畫）就一定會畫。
+     * 使用者正按著滑鼠（可能在拖地圖）或地圖在動時不叫，免得打斷他；放開時會再補（見 armPointerWatch）。
+     * 要清掉換色（scene 是空的）時往旁邊移 1e-9 度（約 0.1 mm）：位置完全一樣時 Google 只貼快取的底圖，路線還是舊顏色。
+     */
+    function nudgeGoogle(force) {
+        const v = nativeCam.view;
+        if (!v || nativeCam.nudgeBroken || typeof v.moveTo !== 'function' || glr.pointerDown || (rt.moving && !force)) return false;
+        const cur = camArrayOf(v);
+        if (!cur) return false;
+        try {
+            const arr = cur.arr;
+            if (!glr.scene) { glr.nudgeSide = -(glr.nudgeSide || 1); arr[0] = [arr[0][0], arr[0][1] + glr.nudgeSide * NUDGE_DEG, arr[0][2]]; }
+            glr.newFrame = true;
+            v.moveTo(new cur.cam.constructor(arr), null, { H: NATIVE_CAM_NO_ANIM }, nativeFlow(), () => {});
+            return true;
+        } catch (e) {
+            nativeCam.nudgeBroken = String(e && e.message || e).slice(0, 120);
+            warn('請 Google 重畫失敗，改用舊做法：', nativeCam.nudgeBroken);
+            return false;
+        }
+    }
+    const NUDGE_DEG = 1e-9;
+    const NATIVE_CAM_NO_ANIM = 2;      // moveTo 選項的 H：2＝直接到位，其他＝跑動畫
+
+    /** 記住滑鼠有沒有按著；放開後如果畫面還不是最新的就補一次重畫 */
+    function armPointerWatch() {
+        const up = () => { if (!glr.pointerDown) return; glr.pointerDown = false; if (glLive() && !glShownLatest()) glRequestRedraw(); };
+        document.addEventListener('pointerdown', () => { glr.pointerDown = true; }, true);
+        for (const t of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(t, up, true);
+        window.addEventListener('blur', up);
     }
 
     function clearSvgRibbon() {
@@ -4593,7 +4772,7 @@ void main(){
     }
 
     function removeRibbon() {
-        if (glr.scene) { glr.scene = null; glr.svgHold = false; if (glr.tick && glr.nativeRaf) glr.nativeRaf(glr.tick); }
+        if (glr.scene) { glr.scene = null; glr.svgHold = false; glRequestRedraw(); }
         if (!state.ribbon) return;
         clearTimeout(state.ribbon.pollTimer);
         state.ribbon.el.remove();
@@ -5037,6 +5216,15 @@ void main(){
         return true;
     }
 
+    /** moveTo 的 flow 參數的最小替身（只會被呼叫 tick／Qd／callback／done） */
+    function nativeFlow() {
+        const flow = new (pageWindow().Proxy)({}, {
+            get: (t, k) => k === 'then' ? undefined
+                : k === 'callback' ? (fn => fn) : (() => flow),
+        });
+        return flow;
+    }
+
     /**
      * 用 Google 的鏡頭動畫把畫面中心移到 (lat, lon)、縮放到 zoom（可有小數）。
      * 成功（動畫跑完）回 true；拿不到實例或出錯回 false（呼叫端退回舊做法）。
@@ -5057,11 +5245,7 @@ void main(){
             arr[0] = [arr[0][0] * Math.pow(2, vp.zoom - zoom), lon, lat];
             const target = new cur.cam.constructor(arr);
             const keyBefore = viewportKey();
-            const w = pageWindow();
-            const flow = new w.Proxy({}, {
-                get: (t, k) => k === 'then' ? undefined
-                    : k === 'callback' ? (fn => fn) : (() => flow),
-            });
+            const flow = nativeFlow();
             const done = await new Promise(resolve => {
                 const timer = setTimeout(() => resolve(false), NATIVE_CAM_TIMEOUT_MS);
                 v.moveTo(target, null, { H: 0 }, flow, () => { clearTimeout(timer); resolve(true); });
