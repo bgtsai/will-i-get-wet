@@ -1,0 +1,73 @@
+// 背景執行緒換色的實機量測（在使用者 Chrome 用 robots.txt 法載入，Tampermonkey 不會跑）。
+// 用法：開 https://www.google.com/robots.txt，在 Console：
+//   const B='https://raw.githubusercontent.com/bgtsai/will-i-get-wet/<commit>/'; (0,eval)(await (await fetch(B+'tests/lab/bg_probe.js')).text()); await rrProbe(B,'raw')
+// 模式：raw＝Google 原樣（只數幀）、bg＝背景執行緒換固定色、hide＝只擋背景執行緒、script＝目前的腳本。
+// 載好後：await rrRun() 回傳拖曳、滾輪縮放時「地圖真正畫到螢幕」的幀。
+(() => {
+    const COUNT = P => {   // 數畫到螢幕（不是離屏）的繪製時間
+        const F = []; const fbOf = new WeakMap(); const g = P.bindFramebuffer;
+        P.bindFramebuffer = function (t, f) { if (t !== 36008) fbOf.set(this, f); return g.call(this, t, f); };
+        for (const n of ['drawElementsInstanced', 'drawElements', 'drawArrays', 'drawArraysInstanced']) {
+            const o = P[n]; if (!o) continue;
+            P[n] = function (...a) { if (!fbOf.get(this) && (!this.canvas || !('clientWidth' in this.canvas) || this.canvas.clientWidth > 0)) { const t = performance.now(); if (!F.length || t - F[F.length - 1] > 3) F.push(t); else F[F.length - 1] = t; } return o.apply(this, a); };
+        }
+        return F;
+    };
+    const RECOLOR = `{const P=WebGL2RenderingContext.prototype,ss=P.shaderSource;P.shaderSource=function(s,t){
+if(t.includes('variable_interpolatedConsumedColor')&&t.includes('materialParams_dashTexture')&&t.includes('fragColor')){const k=t.lastIndexOf('}');
+t=t.slice(0,k)+'\\n{vec4 c=variable_interpolatedColor;float l=dot(c.rgb,vec3(.299,.587,.114));if(c.a>.5&&c.b-c.r>.19&&c.b-c.g>.19&&c.g<.12&&l<.35)fragColor.rgb=(l<.18?vec3(0.0,.8,.1):vec3(1.0,.35,0.0))*fragColor.a;}\\n}';__D.rec=(__D.rec||0)+1}
+return ss.call(this,s,t)}}`;
+    const PRE = "(()=>{const REAL=%REAL%;const base=new URL(REAL,%ORIGIN%);self.__D={sh:[],calls:{},err:[],fetches:[],inst:[]};\ntry{const L={};for(const k of ['href','origin','protocol','host','hostname','port','pathname','search','hash'])L[k]=base[k];L.toString=()=>base.href;Object.defineProperty(self,'location',{value:L,configurable:true})}catch(e){__D.err.push('loc '+e)}\nconst abs=u=>{try{return typeof u==='string'?new URL(u,base).href:u}catch(e){return u}};\nconst f=self.fetch;self.fetch=function(u,o){__D.fetches.push(String(u&&u.url||u).slice(0,120));return f.call(self,abs(u instanceof URL?u.href:u),o)};\nconst xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u,...r){__D.fetches.push('x '+String(u).slice(0,120));return xo.call(this,m,abs(String(u)),...r)};\nconst is=self.importScripts;let pol=null;try{pol=trustedTypes.createPolicy('rr-w',{createScriptURL:x=>x})}catch(e){}\nself.importScripts=(...a)=>is.apply(self,a.map(u=>{const s=abs(String(u));return pol?pol.createScriptURL(s):s}));\n/*HOOK*/\nself.addEventListener('error',e=>__D.err.push(String(e.message)));self.__t0=performance.now();\nself.importScripts(base.href);\nself.__t1=performance.now()})();";
+    window.rrProbe = async (B, mode) => {
+        const url = (await (await fetch(B + 'tests/lab/url.txt')).text()).trim();
+        window.__rrMode = mode;
+        if (mode === 'raw' || mode === 'bg') {
+            const bc = new BroadcastChannel('rrbg'); window.__rrTake = () => new Promise(r => { const h = e => { if (e.data && e.data.F) { bc.removeEventListener('message', h); r(e.data); } }; bc.addEventListener('message', h); bc.postMessage('take'); setTimeout(() => r({ F: [], err: ['沒有回應'] }), 4000); });
+            const pre = PRE.replace('/*HOOK*/', () => (mode === 'bg' ? RECOLOR : '') + 'const __F=(' + COUNT + ')(WebGL2RenderingContext.prototype);const __bc=new BroadcastChannel("rrbg");__bc.onmessage=e=>{if(e.data==="take")__bc.postMessage({F:__F.splice(0).map(t=>t+performance.timeOrigin),err:__D.err,rec:__D.rec||0})};');
+            window.Worker = new Proxy(window.Worker, { construct(T, a) {
+                if (!(a[1] && a[1].name === 'mc0')) return new T(...a);
+                let u = URL.createObjectURL(new Blob([pre.replace('%REAL%', () => JSON.stringify(String(a[0]))).replace('%ORIGIN%', () => JSON.stringify(location.href))], { type: 'text/javascript' }));
+                try { u = trustedTypes.createPolicy('rr', { createScriptURL: x => x }).createScriptURL(u); } catch (e) {}
+                window.__rrInj = (window.__rrInj || 0) + 1; return new T(u, a[1]);
+            } });
+        } else {
+            const F = COUNT(WebGLRenderingContext.prototype);
+            window.__rrTake = async () => ({ F: F.splice(0).map(t => t + performance.timeOrigin) });
+            if (mode === 'hide') { delete HTMLCanvasElement.prototype.transferControlToOffscreen; Object.defineProperty(window, 'OffscreenCanvas', { value: undefined, configurable: true, writable: true }); }
+        }
+        let script = '';
+        if (mode === 'script') {
+            const towns = await (await fetch(B + 'tw_town_boundaries_moi1140318.json')).text(); script = await (await fetch(B + 'will-i-get-wet.user.js')).text();
+            window.GM_info = { script: { version: 'probe' } };
+            window.GM_getValue = (k, d) => { const v = localStorage.getItem('rrdev:' + k); return v == null ? d : JSON.parse(v); };
+            window.GM_setValue = (k, v) => localStorage.setItem('rrdev:' + k, JSON.stringify(v));
+            window.GM_registerMenuCommand = () => {}; window.GM_setClipboard = () => {}; window.GM_getResourceText = () => towns; window.unsafeWindow = window;
+            window.GM_xmlhttpRequest = o => { fetch(o.url, { method: o.method || 'GET', headers: o.headers, body: o.data }).then(async r => { const t = await r.text(); o.onload && o.onload({ status: r.status, responseText: t, response: t, finalUrl: r.url }); }).catch(e => o.onerror && o.onerror(e)); return { abort() {} }; };
+        }
+        const html = await (await fetch(url)).text();
+        history.replaceState(null, '', url);
+        if (script) (0, eval)(script);
+        document.open(); document.write(html); document.close();
+        return 'ok ' + html.length;
+    };
+    const stat = (F, a, b) => { const t = F.filter(x => x >= a && x <= b), g = t.slice(1).map((x, i) => x - t[i]).sort((p, q) => p - q); return g.length < 5 ? { n: t.length } : { fps: +(t.length / (b - a) * 1000).toFixed(1), mid: +g[g.length >> 1].toFixed(1), p95: +g[Math.floor(g.length * .95)].toFixed(1), max: +g[g.length - 1].toFixed(1), over50: g.filter(x => x > 50).length }; };
+    window.rrRun = async () => {
+        const cv = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+        const cx = Math.round(innerWidth * .62), cy = Math.round(innerHeight * .5), now = () => performance.now() + performance.timeOrigin;
+        const ev = (t, x, y, b) => { for (const [C, n] of [[PointerEvent, t], [MouseEvent, t.replace('pointer', 'mouse')]]) cv.dispatchEvent(new C(n, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: t === 'pointermove' ? -1 : 0, buttons: b })); };
+        const out = { mode: __rrMode, vis: document.visibilityState, url0: location.href.split('/@')[1].slice(0, 30), dpr: devicePixelRatio, size: [innerWidth, innerHeight] };
+        await __rrTake();
+        for (const k of ['drag', 'zoom']) {
+            const a = now(); let raf = 0;
+            if (k === 'drag') ev('pointerdown', cx, cy, 1);
+            await new Promise(d => { let last = 0; const f = () => { raf++; const t = (now() - a) / 1000; if (t > 5) return d();
+                if (k === 'drag') ev('pointermove', cx + 220 * Math.sin(t * 2.2), cy + 120 * Math.sin(t * 1.4), 1);
+                else if (t - last > .05) { last = t; cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: Math.floor(t) % 2 ? 40 : -40 })); }
+                requestAnimationFrame(f); }; requestAnimationFrame(f); });
+            const b = now(); if (k === 'drag') ev('pointerup', cx, cy, 0);
+            const r = await __rrTake(); out[k] = { map: stat(r.F, a, b), raf: +(raf / 5).toFixed(1) }; out.err = r.err; out.rec = r.rec;
+            await new Promise(d => setTimeout(d, 1500));
+        }
+        out.url1 = location.href.split('/@')[1].slice(0, 30); return out;
+    };
+})();
