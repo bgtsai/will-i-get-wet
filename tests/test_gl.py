@@ -8,6 +8,7 @@ from playwright.sync_api import sync_playwright
 
 ap = argparse.ArgumentParser()
 ap.add_argument('script'); ap.add_argument('--engines', default='chromium,firefox')
+ap.add_argument('--reverse', action='store_true')
 a = ap.parse_args()
 HERE = pathlib.Path(__file__).parent
 src = pathlib.Path(a.script).read_text(encoding='utf-8')
@@ -24,6 +25,8 @@ PAGE = r"""<!doctype html><html><body style="margin:0">
 window.__gm={}; window.GM_getValue=(k,d)=> k in __gm ? __gm[k] : d; window.GM_setValue=(k,v)=>{__gm[k]=v;};
 window.GM_registerMenuCommand=()=>{}; window.GM_setClipboard=()=>{}; window.GM_xmlhttpRequest=()=>{}; window.GM_getResourceText=()=>'{}';
 window.unsafeWindow=window;
+// getAttachedShaders 的順序瀏覽器自己決定（Firefox 155 片段在前）：--reverse 讓它反過來，換色要照樣生效（v1.17.2）
+if ('__REVERSE__' === '1') { const o = WebGLRenderingContext.prototype.getAttachedShaders; WebGLRenderingContext.prototype.getAttachedShaders = function (p) { const r = o.call(this, p); return r && r.slice().sort((a, b) => this.getShaderParameter(a, this.SHADER_TYPE) - this.getShaderParameter(b, this.SHADER_TYPE)); }; }
 const pad = (s, n) => { s += '\n//'; while (s.length < n) s += 'x'; return s.slice(0, n); };
 const cv = document.getElementById('cv');
 // 隱藏畫布（display:none）跑同一批程式：注入不能用在它身上
@@ -97,7 +100,7 @@ def run(engine, pw):
         pg.add_script_tag(content=fixture); pg.add_script_tag(content=src)
         check('（沒有 WebGL）腳本照常載入、不進 WebGL 模式', pg.evaluate("!window.__rr.glLive()") and not errs, errs)
         b.close(); return
-    pg.set_content(PAGE)
+    pg.set_content(PAGE.replace('__REVERSE__', '1' if a.reverse else '0'))
     pg.add_script_tag(content=fixture)
     pg.add_script_tag(content=src)
     # 水平一條路線穿過畫面中心：左半第 1 級、右半第 4 級（世界座標 ＝ 中心 ± px / S）

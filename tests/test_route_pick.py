@@ -147,6 +147,32 @@ def run(engine, pw):
     check('自己補抓：拿得到內容、攔截器不收、不算 Google 請求過', res[:4] == [True, True, False, 0], res)
     check('Google 自己的請求：照樣攔到', res[4:] == ['intercept', True], res)
 
+    # ⑥之二 開頁面時的路線資料是加密的：在 Google 解開的那一刻收下同一份，不再另外要一次（v1.17.2）
+    reqs = []
+    pg.unroute('https://www.google.com/maps/preview/directions*')
+    pg.route('https://www.google.com/maps/preview/directions*', lambda route: (reqs.append(route.request.url), route.fulfill(
+        status=200, body=D2, headers={'Access-Control-Allow-Origin': 'null', 'Access-Control-Allow-Credentials': 'true', 'Content-Type': 'application/json'}))[1])
+    if ev('!!(window.crypto && crypto.subtle)'):
+        res = ev("""(async d => { const s = __rr.state; s.capturedDirections = null; s.sawIntercept = false; s.active = false; s.usedCaptureAt = 0;
+          const enc = new TextEncoder(), iv = new Uint8Array(12), K = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 128 }, true, ['encrypt', 'decrypt']);
+          const box = async t => crypto.subtle.encrypt({ name: 'AES-GCM', iv }, K, enc.encode(t));
+          const open = async b => new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, K, b));
+          await (await fetch('https://www.google.com/maps/preview/directions?pb=1&sig=abc')).arrayBuffer();
+          await new Promise(r => setTimeout(r, 200));
+          const beforeOpen = s.capturedDirections === null;
+          const other = await open(await box('x'.repeat(5000)));                       // 別的加密內容：不理
+          const got = await open(await box(d)); await new Promise(r => setTimeout(r, 100));
+          const c = s.capturedDirections, out = [beforeOpen, other.length, got === d, c && c.source, c && c.text === d, c && c.dataKey];
+          const m = await __rr.directionsFor('K-page'); const other2 = s.capturedDirections.dataKey;
+          let bad = ''; try { await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, K, new Uint8Array(40)); } catch (e) { bad = e.name; }
+          return out.concat([m && m.text === d, other2, bad]); })""" + '(' + json.dumps(D1) + ')')
+        check('帶 sig 的回應是加密的：不當成路線資料', res[0] is True, res)
+        check('解密照常（Google 拿到的內容不變、失敗照樣丟出錯誤）', res[1] == 5000 and res[2] and res[8] == 'OperationError', res)
+        check('解開時收下同一份', res[3] == 'page' and res[4], res)
+        check('開頁面時網址還沒有座標：之後認得是這條路線，而且沒有另外再要一次', res[6] and res[7] == 'K-page' and len(reqs) == 1, (res, reqs))
+    else:
+        check('測試頁有 crypto.subtle', False)
+
     # ⑦ 對不上就不畫色帶
     res = ev("""(() => { const rr = window.__rr; window.__fakeMapOn(); window.__rrBoot(); rr.injectStyle();
       const p = rr.buildPanel(); document.body.appendChild(p);
