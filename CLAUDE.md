@@ -1,0 +1,29 @@
+# 會淋到雨嗎（Will I Get Wet）交接
+
+在 Google 地圖路線上看沿途各時段的降雨機率。原名 RouteRain（browser-tools/route-rain），2026-12-17 搬來。歷史在 docs/開發紀錄.md，不要累積在這裡。
+
+## 目前狀態
+- main：v1.15.0，只改名、換網址，功能等於 RouteRain v1.14.3。還沒給使用者裝。
+- 使用者電腦上裝的還是舊的「Route Rain — 路線降雨預報」v1.14.3（browser-tools），資料也還讀舊 repo，所以舊排程先不能停。
+- 機制：Google 地圖在主執行緒用 WebGL 畫（document-start 刪 OffscreenCanvas／transferControlToOffscreen），改寫它的線條 shader 換路線色；認路線看樣式貼圖的本體色（深藍紫、亮度 < 45、a ≥ 128）。細節見 docs/開發紀錄.md 與知識庫 12 號第 ⑥ 節。
+
+## 下一步（使用者 2026-12-17 已授權整套直接做完）
+1. 照知識庫 33 號第 ⑪ 節：`node dev.js start`（工具 bgtsai/userscript-dev-shell）建 dev 與除錯外殼，讓位程式也要加。
+2. 在 dev 修三個問題，先在雲端的真 Google 地圖上測（tests/lab/repro.py）：
+   - **小圈圈**：停在 17 級時 Google 換成同簽章的另一個相機程式，矩陣後先送 o＝2^17 才送真正的倍率 p＝2^25，我們取第一個 uniform1f 就錯。修法驗過一次：`p.S === undefined || x > p.S`。
+   - **滑鼠離開面板，粗色帶要消失**：hover／emph 已變 false，但 Google 沒再畫新的一幀，GL 裡的粗色帶擦不掉（修了倍率也一樣）。驗收看截圖，不看旗標。
+   - **急轉彎不能有毛刺**：粗色帶改用 Google 自己的線段加粗（v1.9 的 routeGlow 還在、沒呼叫），外觀照舊：光暈＋掃描線。
+3. 給使用者外殼安裝連結（裝一次，並關掉舊的 Route Rain），在他的 Chrome 上實測：民生西路→石門洞繞圈機車路線。
+4. `dev.js finish` → 給正式版連結 → 使用者確認後：停掉並刪除 browser-tools 的 route_rain_cwa_fetch.yml 與 route-rain/，README 與 CLAUDE.md 改成指向這裡；提醒他刪舊腳本、換 RSS 訂閱網址（cwa_status.xml）。
+
+## 使用者定案
+- 粗色帶只在滑鼠在面板上、地圖沒在動時畫；其他時候只把 Google 的路線換色。
+- 這次不做：深色主題（Google 網頁版沒有）、天氣更新頻率（排程每小時，實際一天 2～3 次）。
+
+## 怎麼測
+- tests/：test_panel、test_ribbon、test_focus、test_modes（可加 `--shots 目錄`）、test_route_pick、test_gl（Python＋Playwright，`--engines chromium`）；test_route_mask.js（要 acorn，用 NODE_PATH 指過去）、test_short_title.js。看完沒有 FAIL 才 commit。
+- tests/lab/repro.py：在雲端開真的 Google 地圖（偽裝顯示卡），重現小圈圈，並印出每次注入的模式與倍率。
+- 遠端會自動 commit 氣象快取，推送前先 fetch 再 rebase。
+
+## 待驗／待辦（從舊 repo 帶來）
+- Firefox 全部沒驗。舊拖曳退路（原生鏡頭失敗才走到）會來回修正。只有經緯度的途經點，網址解析只算到 4 個控制點，沒查影響。
