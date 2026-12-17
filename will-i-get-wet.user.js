@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.16.3
+// @version      1.17.0
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -45,6 +45,29 @@
             return false;
         }
         setTimeout(() => { if (!debugShellAnswers()) { localStorage.removeItem(key); location.reload(); } }, 1000); // it never came: go back to normal
+        return true;
+    })()) return;
+
+    // 同一頁只能跑一份。裝了兩份（或舊的 Route Rain 還開著）時，兩份會搶同一顆按鈕：一份改成「關閉」、
+    // 另一份改回來，每一幀都在改，拖地圖從 50 幀掉到 12 幀（2026-12-17 使用者 Chrome 實測）→ 後到的退出並提示
+    if ((() => {
+        const ASK = 'rr-already-running';
+        const w = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+        const answered = !document.dispatchEvent(new CustomEvent(ASK, { cancelable: true }));
+        if (!answered && !w.__rrRoute) {
+            document.addEventListener(ASK, e => e.preventDefault());
+            return false;
+        }
+        const tell = () => {
+            const el = document.createElement('div');
+            el.id = 'rr-duplicate';
+            el.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:2147483647;max-width:360px;padding:12px 16px;border-radius:8px;' +
+                'background:#202124;color:#fff;font-size:14px;line-height:20px;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer';
+            el.textContent = '「會淋到雨嗎」裝了兩份（或舊的 Route Rain 還開著），會讓地圖變卡。請到 Tampermonkey 只留一份。（點一下關閉）';
+            el.addEventListener('click', () => el.remove());
+            document.body.appendChild(el);
+        };
+        if (document.body) tell(); else document.addEventListener('DOMContentLoaded', tell);
         return true;
     })()) return;
 
@@ -4715,15 +4738,14 @@ void main(){
                 return;
             }
             const before = glr.frame;
-            if (!nudgeGoogle(now) && glr.tick) { glr.newFrame = true; glr.tick(t); }
+            if (!askGoogleToDraw() && glr.tick) { glr.newFrame = true; glr.tick(t); }
             clearTimeout(glr.holdTimer);
             glr.holdTimer = setTimeout(() => {
                 if (glr.frame !== before || !state.active || rt.moving) return;
                 // SVG 色帶是照網址的位置與級數畫的，網址比地圖慢更新（實測飛行後慢約 0.6 秒）：
                 // 這時畫會拿舊級數把整圈路線縮成一小圈疊在地圖上（2026-12-17）。
                 // 所以能請 Google 重畫時（換色成功過）一律不用 SVG，再請一次就好；真的要用也要先確定網址跟上了。
-                const canNudge = nativeCam.view && !nativeCam.nudgeBroken;
-                if ((rt.everOk && canNudge) || !urlMatchesMap()) {
+                if ((rt.everOk && findFrameAsker()) || !urlMatchesMap()) {
                     if ((glr.redrawTries = (glr.redrawTries || 0) + 1) <= GL_REDRAW_TRIES) glRequestRedraw();
                     return;
                 }
@@ -4773,40 +4795,70 @@ void main(){
     const GL_REDRAW_TRIES = 12;        // 請 Google 重畫沒有回應時最多再請幾次（每次間隔 GL_REDRAW_WAIT_MS）
 
     /**
-     * 請 Google 在原地重畫一幀（v1.16.0）。地圖靜止時只重跑它的 rAF 回呼是不會畫的，
-     * 旗標改了、畫面上的粗色帶卻擦不掉；叫它的鏡頭「移到」同一個位置（不跑動畫）就一定會畫。
-     * 使用者正按著滑鼠（可能在拖地圖）或地圖在動時不叫，免得打斷他；放開時會再補（見 armPointerWatch）。
-     * 要清掉換色（scene 是空的）時往旁邊移 1e-9 度（約 0.1 mm）：位置完全一樣時 Google 只貼快取的底圖，路線還是舊顏色。
+     * 請 Google 重畫一幀（v1.17.0）：直接叫它自己的「請重畫」函式，只多畫一幀、完全不碰鏡頭。
+     * v1.16.0～1.16.3 是叫鏡頭 moveTo 同一個位置，但那會把帶小數的縮放級數拉回整數（17.75 → 17）、
+     * 還會多畫二十幾幀——使用者捲完滾輪、滑鼠移到面板上，地圖就自己跳一下（2026-12-17）。
+     * 地圖靜止時只重跑它的 rAF 回呼是不會畫的，所以不能用那個代替。
      */
-    function nudgeGoogle(force) {
-        const v = nativeCam.view;
-        if (!v || nativeCam.nudgeBroken || typeof v.moveTo !== 'function' || glr.pointerDown || (rt.moving && !force)) return false;
-        const cur = camArrayOf(v);
-        if (!cur) return false;
-        try {
-            const arr = cur.arr;
-            if (!glr.scene) { glr.nudgeSide = -(glr.nudgeSide || 1); arr[0] = [arr[0][0], arr[0][1] + glr.nudgeSide * NUDGE_DEG, arr[0][2]]; }
-            glr.newFrame = true;
-            v.moveTo(new cur.cam.constructor(arr), null, { H: NATIVE_CAM_NO_ANIM }, nativeFlow(), () => {});
-            return true;
-        } catch (e) {
-            nativeCam.nudgeBroken = String(e && e.message || e).slice(0, 120);
-            warn('請 Google 重畫失敗，改用舊做法：', nativeCam.nudgeBroken);
-            return false;
-        }
+    function askGoogleToDraw() {
+        const f = findFrameAsker();
+        if (!f) return false;
+        try { f.obj[f.key](); return true; }
+        catch (e) { frameAsker.found = null; warn('請 Google 重畫失敗：', e.message); return false; }
     }
-    const NUDGE_DEG = 1e-9;
-    const NATIVE_CAM_NO_ANIM = 2;      // moveTo 選項的 H：2＝直接到位，其他＝跑動畫
+    const frameAsker = { found: null, triedAt: -Infinity };
 
-    /** 記住滑鼠有沒有按著；放開後如果畫面還不是最新的就補一次重畫 */
+    /**
+     * 找 Google 排程「畫下一幀」的那個物件。名字每次改版都會變，所以認形狀：有 render 與 dispatchEvent、
+     * 身上掛著能 run 又有 isRenderingStable 的地圖；要叫的是原始碼長成「this.地圖 && 排程(this)」的那個方法。
+     * 從鏡頭那個物件往下找，2026-12 的版本離兩層、找一百多個物件就到（約 2 ms）。
+     */
+    function findFrameAsker() {
+        if (frameAsker.found) return frameAsker.found;
+        if (!nativeCam.view || performance.now() - frameAsker.triedAt < FRAME_ASKER_RETRY_MS) return null;
+        frameAsker.triedAt = performance.now();
+        const w = pageWindow();
+        const get = (o, k) => { try { return o[k]; } catch (e) { return undefined; } };
+        const has = (o, k) => typeof get(o, k) === 'function';
+        const isObj = o => !!o && typeof o === 'object';
+        const ASK = /^\w+\(\)\{this\.\w+&&\w+\(this\)\}$/;
+        const askKey = o => {
+            for (let P = o; P && P !== w.Object.prototype; P = Object.getPrototypeOf(P)) {
+                for (const k of Object.getOwnPropertyNames(P)) {
+                    const d = Object.getOwnPropertyDescriptor(P, k);
+                    if (d && typeof d.value === 'function' && ASK.test(String(d.value).replace(/\s+/g, ''))) return k;
+                }
+            }
+            return null;
+        };
+        const seen = new Set([nativeCam.view]);
+        let level = [nativeCam.view];
+        for (let depth = 0; depth < FRAME_ASKER_DEPTH && level.length && seen.size < FRAME_ASKER_MAX; depth++) {
+            const next = [];
+            for (const o of level) {
+                const kids = Object.keys(o).map(k => get(o, k)).filter(isObj);
+                if (has(o, 'render') && has(o, 'dispatchEvent') && kids.some(p => has(p, 'run') && has(p, 'isRenderingStable'))) {
+                    const key = askKey(o);
+                    if (key) return (frameAsker.found = { obj: o, key });
+                }
+                for (const p of kids) {
+                    if (seen.has(p) || Array.isArray(p) || ArrayBuffer.isView(p) || p === w || p instanceof w.Node) continue;
+                    seen.add(p); next.push(p);
+                }
+            }
+            level = next;
+        }
+        return null;
+    }
+    const FRAME_ASKER_DEPTH = 6, FRAME_ASKER_MAX = 20000;
+    const FRAME_ASKER_RETRY_MS = 2000;   // 找不到時隔這麼久才再找
+
+    /** 使用者自己動地圖時，收掉我們等著的那趟飛行 */
     function armPointerWatch() {
-        const up = () => { if (!glr.pointerDown) return; glr.pointerDown = false; if (glLive() && !glShownLatest()) glRequestRedraw(); };
         // 使用者自己動地圖會中斷 Google 的飛行，不一定會通知「飛完了」→ 不再等它
         const userTakesOver = e => { if (e.isTrusted && rt.flight && e.target === findMapCanvas()) endFlight(); };
-        document.addEventListener('pointerdown', e => { glr.pointerDown = true; userTakesOver(e); }, true);
+        document.addEventListener('pointerdown', userTakesOver, true);
         document.addEventListener('wheel', userTakesOver, { capture: true, passive: true });
-        for (const t of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(t, up, true);
-        window.addEventListener('blur', up);
     }
 
     function clearSvgRibbon() {
