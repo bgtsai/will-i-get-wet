@@ -3,24 +3,40 @@
 在 Google 地圖路線上看沿途各時段的降雨機率。原名 RouteRain（browser-tools/route-rain），2026-12-17 搬來。歷史在 docs/開發紀錄.md，不要累積在這裡。
 
 ## 目前狀態
-- main 與 dev：v1.17.2（2026-12-17）。使用者確認拖曳順了（v1.17.1）。v1.17.2 修 Firefox 換色停擺、路線資料跟地圖不同條；**等使用者在 Firefox 確認**。
-- 剩下的差距：一直拖到新地方時，偶爾停 50～130 毫秒（10 秒約 18 次，原樣 1～4 次），來自地圖改在主執行緒畫。要不要處理看使用者手感。
+- main 與 dev：v1.17.2，**使用者確認 Firefox 換色與粗色帶都正常**（2026-12-17）。舊的 Route Rain 已刪；Chrome 多裝的那份新版刪了沒，還沒回答。
+- 順暢度：使用者覺得比原版稍差、還能接受。原因是地圖被逼回主執行緒畫。新做法（背景執行緒畫粗色帶）在分支 bg-worker 已做成，見下面「實驗」，等量速度。
+- 氣象資料：改由 Dispatcher V3（Google Apps Script，watchingeye2K/RSS_workflows 的 dispatcher/targets/will_i_get_wet.json）每小時 30 分觸發，GitHub 排程與間隔檢查已拿掉。16:46 手動執行 `tick` 觸發成功，token 沒問題。
+- **Dispatcher V3 的自動觸發停擺中**：最後一次自動執行 2026-12-17 15:52，到 17:09 沒恢復，原因查不到（知識庫 25 第 ⑪ 節）。使用者不要直接重建觸發器。
 - 除錯外殼：使用者已裝（4.0.0.1），目前關閉待命。
-- 氣象資料：新版腳本讀**這個 repo** 的 cwa_cache.json（2026-12-17 查腳本確認；先前寫「還讀舊 repo」是錯的），舊 repo 的排程只剩舊的 Route Rain 在用。新排程 cwa_fetch.yml（每小時 30 分）手動跑過，但到 2026-12-17 16:18 為止**自動一次都沒觸發**，資料停在 10:32。GitHub 排程本來就常漏（舊 repo 實際一天 2～3 次）。開工先 `gh run list -R bgtsai/will-i-get-wet` 看有沒有 schedule 觸發的；沒有就查原因，必要時先手動跑一次。
-- 使用者 Chrome 裝過兩份新版，另一個瀏覽器（推測 Firefox，藍色配色）也裝了新版；舊的 Route Rain 與多的那份刪了沒，還沒確認。
-- 機制：document-start 刪 OffscreenCanvas／transferControlToOffscreen，逼 Google 在主執行緒用 WebGL 畫，再改寫它的線條 shader 換路線色。細節見知識庫 12 第 ⑥ 節。
+- 正式版機制：document-start 刪 OffscreenCanvas／transferControlToOffscreen，逼 Google 在主執行緒用 WebGL 畫，再改寫線條 shader 換路線色。細節見知識庫 12 第 ⑥ 節。
 
 ## 下一步
-### 1. 問使用者 v1.17.2 的結果（2026-12-17 發佈，還沒回覆）
-- 在截圖那個瀏覽器（推測 Firefox）更新後：路線有沒有整條換色、粗色帶有沒有貼著 Google 的線？如果不是 Firefox，是哪個瀏覽器？
-- 還是不對 → 請他截圖並按 ⓘ 看「地圖色帶」那行；雲端用 tests/lab/check_firefox.py 重現。
-- 「拖到新地方偶爾頓一下」他在不在意？在意才談備案（背景執行緒換色，可行性見 docs/開發紀錄.md v1.17.1、知識庫 12 第 ⑥ 節），等於重寫，**做之前先問**。
+### 1. 看 Dispatcher 恢復了沒（只看，不改）
+- `gh run list -R bgtsai/will-i-get-wet -L 3` 看 17:30 以後有沒有新執行；或在使用者 Chrome 開 https://script.google.com/u/1/home/executions 看「時間驅動」的紀錄。
+- 沒恢復：手動執行一次 `tick` 頂著（使用者已知道、會接受），再跟他討論。執行 installTrigger 重建**做之前先問**。
 
-### 2. 使用者確認正式版之後（做之前先問）
-停掉並刪除 browser-tools 的 route_rain_cwa_fetch.yml 與 route-rain/，README 與 CLAUDE.md 改成指向這裡。順序：先確認這個 repo 的自動排程有自己跑起來，而且使用者已刪掉舊的 Route Rain，才停舊的。再提醒他刪舊腳本、換 RSS 訂閱網址（cwa_status.xml）。
+### 2. 在使用者 Chrome 量四種情況的速度（使用者已同意，直接做）
+- 四種：沒裝腳本（raw）、現在的做法（script）、常態粗色帶（bgRibbon='always'）、只有細色帶（'auto'、滑鼠不在面板上）。使用者要知道「常態粗色帶」會慢多少；換色已經不需要。
+- 用 tests/lab/bg_probe.js 的 robots.txt 法，B 指到 bg-worker 的 commit。要先補：①新模式，把 localStorage 的 `rrdev:bgRibbon` 設好再載腳本；②背景執行緒畫到螢幕的時間點（目前 `__rrBg.state.stat` 只有累計的 frames、cost，要多回傳每幀時間）。面板要先打開、色帶有畫出來才開始量（`__rrBg.state.scene` 為 true、stat.drawn 有增加）。
+- 量拖曳、縮放（rrRun）與一直拖到新地方（rrFresh），看 over50 與幀數。分頁要在最前面，量完關掉。
+- 量完回報建議。要不要轉正、常態粗色帶還是滑鼠在面板上才粗（會改掉下面「使用者定案」第一條），**由使用者決定**。
+
+### 3. 轉正之前要補（使用者同意轉正後）
+Firefox、旋轉與傾斜、標記點、面板收合與關閉、Google 改版時的自我檢查與退回、設定介面、完整的六項檢查與全部測試。依知識庫 33 第 ⑪ 節走除錯外殼流程。
+
+### 4. 清舊檔（做之前先問）
+停掉並刪除 browser-tools 的 route_rain_cwa_fetch.yml 與 route-rain/，README 與 CLAUDE.md 改成指向這裡。條件：自動觸發恢復且穩定（舊的 Route Rain 已刪）。再提醒他換 RSS 訂閱網址（cwa_status.xml）。
+
+## 實驗：背景執行緒畫色帶（分支 bg-worker，2026-12-17）
+- 設定鍵 `bgRibbon`：`'always'`＝常態粗色帶（光暈＋掃描線）、`'auto'`＝滑鼠在面板上才粗、false（預設）＝舊做法。還沒有介面開關，正式版不受影響。
+- 做法：包住名叫 mc0 的 Worker，在裡面「線都畫完、第一個地名之前」畫自己的三角形（`bgWorkerMain`）；網格在主執行緒算好整包交過去（`bgPush`）。Google 的藍線完全被蓋住，**不需要換色**。
+- 鏡頭：Google 每幀上傳 2048 bytes 的 FrameUniforms（Filament）。第 128 個數字起是 clipFromWorld；第 220 個起是「世界 → 地球座標」（x 向東、y 高度、z 向南，經度 0／赤道為原點，一圈 2^30）。世界座標的原點是鏡頭本身，不是地面。平移量是 32 位元小數，只準到約 1 公尺，用圖磚原點（512 的倍數）校正回來（`origin`）。
+- 雲端驗過（tests/lab/check_bg.py）：11、16.5、17.8 級都貼在路上、在地名底下；點格子飛過去正常；每幀約 0.14 毫秒（CPU）。
+- 還沒做：使用者 Chrome 量速度（原樣／現在的做法／常態粗色帶／細色帶）、Firefox、旋轉與傾斜、標記點與面板收合、Google 改版時的自我檢查與退回、設定介面。
 
 ## 交接（2026-12-17）
-- 用量：舊串開場約 25.5 萬、交接時約 59 萬（中間壓縮過一次）。
+- 用量：舊串開場約 26.8 萬（第一個標記）、交接時約 48 萬。使用者那時說週額度剩約 9%，能做多少算多少。
+- 雲端測試的 console 不要整個印出來（按鈕狀態每半秒一行，很吃上下文）。
 - 這是公開 repo：使用者給的路線網址含住家座標，不要放進來；測試用 tests/lab/url.txt（起終點已換成台北車站）。舊 repo 的 docs 與測試資料裡還有，清舊檔時一起刪（git 歷史仍會留著，怎麼處理先問他）。
 
 ## 使用者定案
