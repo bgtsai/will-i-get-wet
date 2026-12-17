@@ -55,17 +55,17 @@ return ss.call(this,s,t)}}`;
         const cv = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
         const cx = Math.round(innerWidth * .62), cy = Math.round(innerHeight * .5), now = () => performance.now() + performance.timeOrigin;
         const ev = (t, x, y, b) => { for (const [C, n] of [[PointerEvent, t], [MouseEvent, t.replace('pointer', 'mouse')]]) cv.dispatchEvent(new C(n, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: t === 'pointermove' ? -1 : 0, buttons: b })); };
-        const out = { mode: __rrMode, vis: document.visibilityState, url0: location.href.split('/@')[1].slice(0, 30), dpr: devicePixelRatio, size: [innerWidth, innerHeight] };
-        await __rrTake();
+        const out = { mode: window.__rrMode || '頁面現況', vis: document.visibilityState, url0: location.href.split('/@')[1].slice(0, 30), dpr: devicePixelRatio, size: [innerWidth, innerHeight] };
+        const take = window.__rrTake || (async () => ({ F: [] })); await take();
         for (const k of ['drag', 'zoom']) {
-            const a = now(); let raf = 0;
+            const a = now(), R = [];
             if (k === 'drag') ev('pointerdown', cx, cy, 1);
-            await new Promise(d => { let last = 0; const f = () => { raf++; const t = (now() - a) / 1000; if (t > 5) return d();
+            await new Promise(d => { let last = 0; const f = () => { R.push(now()); const t = (now() - a) / 1000; if (t > 5) return d();
                 if (k === 'drag') ev('pointermove', cx + 220 * Math.sin(t * 2.2), cy + 120 * Math.sin(t * 1.4), 1);
                 else if (t - last > .05) { last = t; cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: Math.floor(t) % 2 ? 40 : -40 })); }
                 requestAnimationFrame(f); }; requestAnimationFrame(f); });
             const b = now(); if (k === 'drag') ev('pointerup', cx, cy, 0);
-            const r = await __rrTake(); out[k] = { map: stat(r.F, a, b), raf: +(raf / 5).toFixed(1) }; out.err = r.err; out.rec = r.rec;
+            const r = await take(); out[k] = { map: stat(r.F, a, b), raf: stat(R, a, b) }; out.err = r.err; out.rec = r.rec;
             await new Promise(d => setTimeout(d, 1500));
         }
         out.url1 = location.href.split('/@')[1].slice(0, 30); return out;
