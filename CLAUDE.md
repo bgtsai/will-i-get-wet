@@ -4,22 +4,21 @@
 
 ## 目前狀態
 - main 與 dev：v1.17.2，**使用者確認 Firefox 換色與粗色帶都正常**（2026-12-17）。舊的 Route Rain 已刪；Chrome 多裝的那份新版刪了沒，還沒回答。
-- **v1.18.1 在分支 bg-worker（修毛刺、拉近時加寬），等使用者確認**，還沒進 dev／main。預設改成背景執行緒畫粗色帶、一直顯示；設定裡「地圖色帶」可換回舊做法或疊在地圖上。
+- **v1.18.1 在分支 bg-worker（修毛刺、拉近時加寬），使用者 2026-12-17 實測沒問題**，還沒進 dev／main。預設改成背景執行緒畫粗色帶、一直顯示；設定裡「地圖色帶」可換回舊做法或疊在地圖上。
 - 氣象資料：改由 Dispatcher V3（Google Apps Script，watchingeye2K/RSS_workflows 的 dispatcher/targets/will_i_get_wet.json）每小時 30 分觸發，GitHub 排程與間隔檢查已拿掉。16:46 手動執行 `tick` 觸發成功，token 沒問題。
 - Dispatcher V3 今天停擺約 2 小時 20 分（15:52～18:12），18:12、18:24 已自己恢復，沒有重建觸發器，原因不明（知識庫 25 第 ⑪ 節）。
 - 除錯外殼：使用者已裝（4.0.0.1），目前關閉待命。
 - 正式版機制：document-start 刪 OffscreenCanvas／transferControlToOffscreen，逼 Google 在主執行緒用 WebGL 畫，再改寫線條 shader 換路線色。細節見知識庫 12 第 ⑥ 節。
 
 ## 下一步
-### 1. v1.18.1 實機確認
-- Firefox：雲端開不了真的 Google 地圖（代理憑證不受信任；改憑證的指令被自動模式擋下，沒有再試），只在 Firefox 引擎＋模擬地圖驗過。由使用者從 bg-worker 裝：路線有沒有粗色帶、拖曳縮放順不順、ⓘ 有沒有變紅。
-- Chrome：看順暢度與網格重算（程式裡 `__rrBg.state.build`＝[頂點數, 毫秒]）。
-
-### 2. 轉正（確認之後）
+### 1. 轉正（使用者已確認沒問題）
 放進 dev 再到 main，照知識庫 33 第 ⑪ 節用 dev.js。clone userscript-dev-shell 跟改憑證寫在同一個指令裡被擋，不知道擋的是哪一個；先問使用者能不能執行 dev.js。
 
-### 3. 清舊檔（做之前先問）
-條件之一：氣象每小時自動更新要穩定。停掉並刪除 browser-tools 的 route_rain_cwa_fetch.yml 與 route-rain/，README 與 CLAUDE.md 改成指向這裡。條件：自動觸發恢復且穩定（舊的 Route Rain 已刪）。再提醒他換 RSS 訂閱網址（cwa_status.xml）。
+### 2. 舊 repo 剩下的（做之前先問）
+browser-tools 的 route-rain/ 與氣象排程 2026-12-17 已刪。還留著：分支 rr-dev、rr-diag-20261209（雲端刪不了，要使用者手動），以及 git 歷史裡的住家座標。已提醒他換 RSS 訂閱網址。
+
+### 3. 氣象觸發要再看
+2026-12-17 的 18:30 那次晚到 18:49 才跑，19:30 那次到 19:45 還沒出現。先 `gh run list -R bgtsai/will-i-get-wet -L 8`。
 
 ## 背景執行緒粗色帶怎麼運作（v1.18.0）
 - 設定鍵 `bgRibbon`：`'always'`（預設）／false＝舊做法；`glRibbon` false＝疊在地圖上；`bgRibbonFail`＝失敗紀錄 {ver, at, why}。
