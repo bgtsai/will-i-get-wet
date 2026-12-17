@@ -16,7 +16,7 @@ def check(n,ok,d=''):
     print(('  OK   ' if ok else '  FAIL ')+n+('' if ok else '  '+str(d)),flush=True)
     if not ok: fails.append(n)
 W,HH=1300,800
-blue=lambda im:sum(n for n,(r,g,b) in im.crop((40,80,1240,500)).getcolors(1<<24) if b>225 and r<90 and g<30)
+blue=lambda im:sum(n for n,(r,g,b) in im.crop((40,80,1240,500)).getcolors(1<<24) if b>225 and r<90 and g<30 or b-g>60 and r<45 and g<20)      # 亮藍本體＋深藍外框
 async def main():
   async with async_playwright() as p:
     br=await p.chromium.launch(args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'])

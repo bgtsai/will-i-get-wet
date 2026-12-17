@@ -77,6 +77,19 @@ def run(b,name):
     pg.evaluate(SCENE,None); pg.wait_for_timeout(400); check('標記點收掉',near(g(shot(pg,'nomark'),proj(-120,0,0,0)),F0))
     pg.evaluate("setCam({z:16.2})"); pg.wait_for_timeout(500); check('縮放超過半級：重算網格',abs(pg.evaluate("__rr.bgr.sent.z")-16.2)<.01,pg.evaluate("__rr.bgr.sent.z")); pg.evaluate("setCam({z:15})"); pg.wait_for_timeout(400)
     t=pg.evaluate("(async()=>{const t=performance.now();await __rr.quietBeforeMove();__rr.rt.flight=0;return performance.now()-t})()"); check('飛行前不用等重畫',t<60,t)
+    # 急彎：色帶本體的每個像素離路線都不能超過半個外框（以前自己拉帶子會戳出毛刺）
+    Zg=[(-200,0),(-150,0),(-146,-9),(-140,4),(-134,-12),(-128,6),(-60,0),(-56,-30),(-52,0),(0,0)]
+    pg.evaluate(SCENE.replace('[w(-200,0),w(0,0)]','Z.map(p=>w(...p))').replace('(mark)=>{','(Z)=>{const mark=null;__rr.__g={};').replace('level:0','level:3'),Zg); pg.wait_for_timeout(500); im=shot(pg,'hairpin')
+    R=Zg+[(150,0),(150,-150)]
+    def dist(x,y):
+        o=1e9
+        for (a0,b0),(a1,b1) in zip(R,R[1:]):
+            t=max(0,min(1,((x-a0)*(a1-a0)+(y-b0)*(b1-b0))/((a1-a0)**2+(b1-b0)**2))); o=min(o,math.hypot(x-a0-t*(a1-a0),y-b0-t*(b1-b0)))
+        return o
+    far=[round(dist(x+.5-CW/2,y+.5-CH/2),1) for x in range(200,560) for y in range(200,360) if (lambda c:c[0]<120 and c[1]<60)(im.getpixel((x,y)))]; far=[v for v in far if v>8.2 or v<0]
+    hole=[(x,y) for x in range(255,520) for y in range(260,320) if dist(x+.5-CW/2,y+.5-CH/2)<6 and not(im.getpixel((x,y))[1]<90)]
+    check('急彎沒有毛刺、也沒有缺口',not far and not hole,(len(far),max(far or [0]),hole[:5]))
+    pg.evaluate('__rr.__g={}'); pg.evaluate(SCENE,None); pg.wait_for_timeout(300)
     pg.evaluate("__rr.removeRibbon()"); pg.wait_for_timeout(400); im=shot(pg,'closed'); check('關閉面板：地圖上擦乾淨',g(im,proj(-120,0,0,0))==(255,255,255) and g(im,proj(80,0,0,0))==(255,255,255))
     pg.evaluate(SCENE,None); pg.wait_for_timeout(400); check('再打開：畫回來',near(g(shot(pg,'reopen'),proj(80,0,0,0)),F3))
     pg.wait_for_timeout(9000); check('位置對得上時自我檢查不誤判',pg.evaluate("!__rr.bgr.why && __rr.bgr.checkedAt>0 && __rr.bgr.miss===0"),pg.evaluate("[__rr.bgr.why,__rr.bgr.checkedAt,__rr.bgr.miss]")); check('沒有頁面錯誤',not pg.errs,pg.errs)

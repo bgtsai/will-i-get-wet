@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.18.0
+// @version      1.18.1
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -3378,6 +3378,16 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         wrap('blendEquationSeparate', (a, b) => { st.be = [a, b]; });
         wrap('depthMask', m => { st.dm = m; });
         wrap('colorMask', (a, b, c, d) => { st.cm = [a, b, c, d]; });
+        // 模板（光暈「每個像素只畫一次」借一個位元）：正反面分開記
+        st.sf = { 1028: [519, 0, 0xffffffff], 1029: [519, 0, 0xffffffff] }; st.so = { 1028: [7680, 7680, 7680], 1029: [7680, 7680, 7680] }; st.sm = { 1028: 0xffffffff, 1029: 0xffffffff }; st.cs = 0;
+        const faces = (f, g) => { if (f !== 1029) g(1028); if (f !== 1028) g(1029); };
+        wrap('stencilFunc', (a, b, c) => faces(0, f => { st.sf[f] = [a, b, c]; }));
+        wrap('stencilFuncSeparate', (q, a, b, c) => faces(q, f => { st.sf[f] = [a, b, c]; }));
+        wrap('stencilOp', (a, b, c) => faces(0, f => { st.so[f] = [a, b, c]; }));
+        wrap('stencilOpSeparate', (q, a, b, c) => faces(q, f => { st.so[f] = [a, b, c]; }));
+        wrap('stencilMask', m => faces(0, f => { st.sm[f] = m; }));
+        wrap('stencilMaskSeparate', (q, m) => faces(q, f => { st.sm[f] = m; }));
+        wrap('clearStencil', v => { st.cs = v; });
         // 程式分類：有虛線貼圖的是線、有字型貼圖的是地名
         const kindS = new WeakMap(), kindP = new WeakMap();
         wrap('shaderSource', (sh, t) => { kindS.set(sh, /materialParams_dashTexture/.test(t) ? 1 : /materialParams_(GlyphAtlas|baseColor)\b/i.test(t) || /materialParams_\w*[gG]lyph/.test(t) ? 2 : 0); });
@@ -3421,23 +3431,27 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         }
         function setup(gl) {
             const sh = (t, src) => { const s = gl.createShader(t); o.shaderSource.call(gl, s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, 35713)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-            const p = gl.createProgram();
-            o.attachShader.call(gl, p, sh(35633, cfg.vs)); o.attachShader.call(gl, p, sh(35632, cfg.fs)); gl.linkProgram(p);
-            if (!gl.getProgramParameter(p, 35714)) throw new Error(gl.getProgramInfoLog(p));
-            const L = {};
-            for (const u of ['C0', 'CX', 'CY', 'k', 'a', 'iw', 'dpr']) L[u] = gl.getUniformLocation(p, u);
+            const prog = (vs, fs, names) => {
+                const p = gl.createProgram(), L = {};
+                o.attachShader.call(gl, p, sh(35633, vs)); o.attachShader.call(gl, p, sh(35632, fs)); gl.linkProgram(p);
+                if (!gl.getProgramParameter(p, 35714)) throw new Error(gl.getProgramInfoLog(p));
+                for (const u of names) L[u] = gl.getUniformLocation(p, u);
+                return { p, L };
+            };
             // 兩份：0＝整條色帶（大，很少換）、1＝標記點（6 個頂點，滑鼠每移一格就換）
-            const vb = [0, 1].map(() => {
+            const vb = [[cfg.segVs, cfg.segFs, cfg.segAttrs, ['pass', 'hw', 'ring', 'F', 'O', 'G', 'GA']], [cfg.vs, cfg.fs, cfg.attrs, []]].map(([vs, fs, attrs, us]) => {
+                const P1 = prog(vs, fs, ['C0', 'CX', 'CY', 'k', 'a', 'iw', 'dpr', ...us]), stride = attrs.reduce((n, x) => n + x[1], 0);
                 const vao = gl.createVertexArray(), buf = gl.createBuffer();
                 o.bindVertexArray.call(gl, vao); o.bindBuffer.call(gl, 34962, buf);
                 let at = 0;
-                for (const [n, c] of cfg.attrs) { const l = gl.getAttribLocation(p, n); if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, c, 5126, false, cfg.stride * 4, at * 4); } at += c; }
-                return { vao, buf };
+                for (const [n, c] of attrs) { const l = gl.getAttribLocation(P1.p, n); if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, c, 5126, false, stride * 4, at * 4); } at += c; }
+                return { ...P1, vao, buf, stride };
             });
+            const stencil = gl.getParameter(3415) > 0;
             // 顯示卡重置後這些物件全部作廢，下一幀重建；同一個畫布只掛一次
             if (R.gl !== gl && gl.canvas && gl.canvas.addEventListener) gl.canvas.addEventListener('webglcontextlost', () => { R.lost = true; });
             for (const M of [R.mesh, R.mark]) if (M) M.up = false;
-            Object.assign(R, { gl, p, L, vb, lost: false });
+            Object.assign(R, { gl, vb, stencil, lost: false });
         }
         // 鏡頭位置回報給主執行緒（算級數、確認飛到了沒、自我檢查）。移動中最多每 CAM_MS 一次，停下時補最後一次
         const CAM_MS = 80;
@@ -3448,6 +3462,25 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             cam = c;
             if (!camTimer) camTimer = setTimeout(sendCam, Math.max(0, camSent + CAM_MS - performance.now()));
         };
+        /** 粗色帶：跟舊做法加粗 Google 線段同一套——每段各自加粗、兩端圓頭；光暈（由內往外分圈、每個像素只畫一次）→ 外框 → 填色 */
+        function thick(gl, L, pal, n, z) {
+            // 外框至少 cfg.frame，而且比 Google 的線寬 cfg.over：它拉近時會變粗，蓋不住就露出深藍邊
+            const G = cfg.gw; let j = 1;
+            while (j < G.length - 1 && z > G[j][0]) j++;
+            const [z0, w0] = G[j - 1], [z1, w1] = G[j], gw = w0 + (w1 - w0) * Math.min(1, Math.max(0, (z - z0) / (z1 - z0)));
+            const add = (Math.max(cfg.frame, gw + cfg.over) - cfg.frame) / 2;
+            gl.uniform3fv(L.F, pal.F); gl.uniform3fv(L.O, pal.O); gl.uniform3fv(L.G, pal.G); gl.uniform1fv(L.GA, pal.GA);
+            const go = (pass, hw) => { gl.uniform1f(L.pass, pass); gl.uniform1f(L.hw, hw); };
+            if (R.stencil) {
+                o.enable.call(gl, 2960); o.stencilMask.call(gl, 128); o.stencilFunc.call(gl, 517, 128, 128); o.stencilOp.call(gl, 7680, 7680, 7681);
+                o.clearStencil.call(gl, 0); gl.clear(1024);
+                go(2, cfg.glow + add);
+                for (const q of cfg.rings) { gl.uniform1f(L.ring, q + add); gl.drawArrays(4, 0, n); }
+                gl.clear(1024); o.disable.call(gl, 2960);
+            }
+            go(3, cfg.frame / 2 + add); gl.drawArrays(4, 0, n);
+            go(4, cfg.fill / 2 + add); gl.drawArrays(4, 0, n);
+        }
         function draw(gl) {
             const t0 = performance.now();
             R.frames++;
@@ -3474,20 +3507,20 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 noteCam({ z, x: (T[0] + gx) / U + 0.5, y: (T[2] + gy) / U + 0.5, pitch: Math.round(Math.acos(Math.min(1, down)) * 1800 / Math.PI) / 10 });
                 const list = [R.mesh, R.mark];
                 if (list.some(M => M && M.verts.length)) {
-                    o.useProgram.call(gl, R.p);
-                    gl.uniform4fv(R.L.CX, CX); gl.uniform4fv(R.L.CY, CY);
-                    gl.uniform1f(R.L.k, 1 / px); gl.uniform1f(R.L.iw, 1 / W); gl.uniform1f(R.L.dpr, R.dpr);
                     for (const c of [2929, 2960, 2884, 3089]) o.disable.call(gl, c);
                     o.enable.call(gl, 3042); o.blendEquation.call(gl, 32774); o.blendFunc.call(gl, 1, 771);
                     o.depthMask.call(gl, false); o.colorMask.call(gl, true, true, true, true);
                     list.forEach((M, i) => {
                         if (!M || !M.verts.length) return;
+                        const { p, L, vao, buf, stride } = R.vb[i], n = M.verts.length / stride;
                         const d = inv(M.o[0] * U - T[0], -T[1], M.o[1] * U - T[2]);
-                        o.bindVertexArray.call(gl, R.vb[i].vao); o.bindBuffer.call(gl, 34962, R.vb[i].buf);
+                        o.useProgram.call(gl, p); o.bindVertexArray.call(gl, vao); o.bindBuffer.call(gl, 34962, buf);
                         if (!M.up) { o.bufferData.call(gl, 34962, M.verts, 35044); M.up = true; }
-                        gl.uniform4f(R.L.C0, m(0, d[0], d[1], d[2], 1), m(1, d[0], d[1], d[2], 1), m(2, d[0], d[1], d[2], 1), m(3, d[0], d[1], d[2], 1));
-                        gl.uniform1f(R.L.a, U / M.S);
-                        gl.drawArrays(4, 0, M.verts.length / cfg.stride);
+                        gl.uniform4fv(L.CX, CX); gl.uniform4fv(L.CY, CY);
+                        gl.uniform4f(L.C0, m(0, d[0], d[1], d[2], 1), m(1, d[0], d[1], d[2], 1), m(2, d[0], d[1], d[2], 1), m(3, d[0], d[1], d[2], 1));
+                        gl.uniform1f(L.k, 1 / px); gl.uniform1f(L.iw, 1 / W); gl.uniform1f(L.dpr, R.dpr); gl.uniform1f(L.a, U / M.S);
+                        if (i === 1) { gl.drawArrays(4, 0, n); return; }
+                        thick(gl, L, M.pal, n, z);
                     });
                     R.drawn++;
                 }
@@ -3496,6 +3529,8 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 o.bindVertexArray.call(gl, st.vao); o.bindBuffer.call(gl, 34962, st.ab);
                 for (const c of [2929, 2960, 2884, 3089, 3042]) (st.en[c] ? o.enable : o.disable).call(gl, c);
                 o.blendFuncSeparate.apply(gl, st.bf); o.blendEquationSeparate.apply(gl, st.be); o.depthMask.call(gl, st.dm); o.colorMask.apply(gl, st.cm);
+                for (const f of [1028, 1029]) { o.stencilFuncSeparate.call(gl, f, ...st.sf[f]); o.stencilOpSeparate.call(gl, f, ...st.so[f]); o.stencilMaskSeparate.call(gl, f, st.sm[f]); }
+                o.clearStencil.call(gl, st.cs);
                 R.busy = false;
                 R.cost += performance.now() - t0;
             }
@@ -3522,10 +3557,29 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
 uniform vec4 C0,CX,CY;uniform float k,a,iw;varying vec2 vQ;varying float vK,vG;varying vec3 vF,vO;
 void main(){vQ=aQ;vK=aK;vG=aG;vF=aF;vO=aO;vec2 p=aP*a;float w=max((C0+CX*p.x+CY*p.y).w*iw,0.);p+=(aK>1.5?aQ:aN*aQ.x)*k*w;gl_Position=C0+CX*p.x+CY*p.y;}`;   // w：傾斜時遠近不同，寬度照離鏡頭的距離補，畫面上才一樣粗
 
+    // 每段一個四邊形（兩端各多留半個寬度給圓頭）；片段算「離這一段多遠」，距離換成畫面 px（傾斜時每個像素各自換算）
+    const BG_SEG_U = 'precision highp float;uniform float k,iw,hw,pass;varying vec4 cA,cB;varying vec3 q;';
+    const BG_SEG_VS = BG_SEG_U + `attribute vec2 aC,aA,aB,aL;uniform vec4 C0,CX,CY;uniform float a;uniform vec3 F[5],O[5],G;uniform float GA[5];
+vec4 col(float l){int i=int(clamp(floor(l),0.,3.));float t=l-float(i);if(l>3.5)return vec4(pass<2.5?G:pass<3.5?O[4]:F[4],0.);
+ int j=i<3?i+1:3;return vec4(pass<2.5?G:pass<3.5?mix(O[i],O[j],t):mix(F[i],F[j],t),mix(GA[i],GA[j],t));}
+void main(){vec2 A=aA*a,B=aB*a,d=B-A;float L=length(d);d=L>0.?d/L:vec2(1.,0.);vec2 n=vec2(-d.y,d.x),e=aC.x<.5?A:B;
+ float h=(hw+1.)*1.1*k*max((C0+CX*e.x+CY*e.y).w*iw,0.);vec2 p=e+d*(aC.x<.5?-h:h)+n*aC.y*h;
+ q=vec3(dot(p-A,d),dot(p-A,n),L);cA=col(aL.x);cB=col(aL.y);gl_Position=C0+CX*p.x+CY*p.y;}`;
+    const BG_SEG_FS = BG_SEG_U + `uniform float dpr,ring;
+void main(){float t=clamp(q.x/max(q.z,1e-6),0.,1.),rd=length(vec2(q.x-t*q.z,q.y))/(k*iw/gl_FragCoord.w);vec4 c=mix(cA,cB,t);
+ if(pass<2.5){if(rd>ring)discard;float g=c.a*(1.-smoothstep(${GL_GLOW_FADE_FROM_PX.toFixed(1)},hw,rd));if(g<=.003)discard;gl_FragColor=vec4(c.rgb*g,g);return;}
+ float J=clamp((hw-rd)*dpr+.5,0.,1.);if(J<=0.)discard;if(mod(floor(gl_FragCoord.y/dpr),${RIBBON_SCAN_PITCH_PX.toFixed(1)})<1.)c.rgb*=${(1 - GL_SCAN_DARKEN).toFixed(3)};
+ gl_FragColor=vec4(c.rgb*J,J);}`;
+    // Google 選中路線在各縮放級的寬度（含深色邊，px；2026-12-17 真地圖截圖量的），中間內插
+    const BG_GOOGLE_W = [[13, 9], [15, 11], [16, 13], [17, 14], [18, 15.5], [19, 16.5], [20, 18], [21, 19]];
+    const BG_OVER_PX = 4;
+
     /** 包住 Worker 建構子：只換 mc0 那一個。換不成就回 false，走舊做法 */
     function armBgHook(w) {
         if (!w.Worker || !w.OffscreenCanvas || !('transferControlToOffscreen' in w.HTMLCanvasElement.prototype)) return false;
-        const cfg = { vs: BG_VS, fs: GL_FS, stride: GL_VERT_FLOATS,
+        const cfg = { vs: BG_VS, fs: GL_FS, segVs: BG_SEG_VS, segFs: BG_SEG_FS, segAttrs: [['aC', 2], ['aA', 2], ['aB', 2], ['aL', 2]], gw: BG_GOOGLE_W, over: BG_OVER_PX,
+            frame: RIBBON_FRAME_W_PX, fill: RIBBON_W_PX, glow: GL_GLOW_HALF_PX, rings: [5, 7, 9, 11, 13, 15, 17, GL_GLOW_HALF_PX],       // 比舊做法分得細：接點的缺角才看不出來
+           
             attrs: [['aP', 2], ['aN', 2], ['aQ', 2], ['aK', 1], ['aF', 3], ['aO', 3], ['aG', 1]] };
         const Real = w.Worker;
         w.Worker = new w.Proxy(Real, {
@@ -3651,15 +3705,10 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
                     return simplifyPx(pts, GL_SIMPLIFY_PX);
                 }) };
             }
-            // 頭尾各延長半個外框寬：Google 的藍線兩端是圓頭，會從色帶的平頭露出來（v1.18.0 雲端截圖抓到）
-            const ext = (p, q) => { const L = Math.hypot(p.x - q.x, p.y - q.y) || 1, k = RIBBON_FRAME_W_PX / 2 / L; return { x: p.x + (p.x - q.x) * k, y: p.y + (p.y - q.y) * k }; };
-            const runs = sc.runs.map((r, i) => ({ level: r.level, pts: bgr.geoCache.pts[i].slice() }));
-            const A = runs[0].pts, B = runs[runs.length - 1].pts;
-            if (A.length > 1) A[0] = ext(A[0], A[1]);
-            if (B.length > 1) B[B.length - 1] = ext(B[B.length - 1], B[B.length - 2]);
-            const v = buildRibbonMesh(runs, sc.pal, null);
-            bgr.build = [v.length / GL_VERT_FLOATS, +(performance.now() - t0).toFixed(1)];
-            draw.mesh = { verts: v, ...at };
+            const v = buildRibbonMesh(sc.runs.map((r, i) => ({ level: r.level, pts: bgr.geoCache.pts[i] })), sc.pal, null, true);
+            bgr.build = [v.length / 8, +(performance.now() - t0).toFixed(1)];
+            const flat = h => h.flatMap(rgb01), pal = sc.pal;
+            draw.mesh = { verts: v, ...at, pal: { F: flat([...pal.fill, RAIN_NA_COLOR]), O: flat([...pal.out, RAIN_NA_OUT]), G: rgb01(pal.fill[2]), GA: [...RIBBON_GLOW_ALPHA, 0] } };
         }
         bgr.sent = { geo: sc.geo, key, z, mk, dpr };
         bgr.port.postMessage({ draw });
@@ -4981,7 +5030,7 @@ void main(){
      * 先光暈（平頭，免得半透明疊出亮斑）、再本體（頭尾各延伸半個外框寬，補轉角的缺口）、最後標記點。
      * 交界前後 RIBBON_BLEND_PX/2 內切 RIBBON_PIECE_PX 小段內插顏色，規則同 SVG 版 ribbonLayers()。
      */
-    function buildRibbonMesh(runs, pal, marker) {
+    function buildRibbonMesh(runs, pal, marker, segsOnly = false) {
         const pts = [], lv = [], bounds = [];
         let s = 0;
         runs.forEach((r, ri) => {
@@ -5062,6 +5111,14 @@ void main(){
             }
         };
         const good = strips.filter(st => st.length >= 2);
+        if (segsOnly) {       // 背景執行緒用：每段一個四邊形，帶兩端的位置與級數（4＝無資料），加粗在 shader 裡做
+            const o = [];
+            for (const st of good) for (let j = 1; j < st.length; j++) {
+                const p = st[j - 1], q = st[j], e = [p.x, p.y, q.x, q.y, p.val == null ? RT_LV_NA : p.val, q.val == null ? RT_LV_NA : q.val];
+                for (const [a, b] of [[0, -1], [0, 1], [1, -1], [1, -1], [0, 1], [1, 1]]) o.push(a, b, ...e);
+            }
+            return new Float32Array(o);
+        }
         // 光暈寬（離中心 19 px），急轉彎時斜接延伸會變成往外戳的尖刺（使用者實機：轉角像蜈蚣腳），
         // 所以光暈的延伸上限壓到 1.15 倍；本體窄，維持 2 倍才不會在轉角變細
         const nms = good.map(st => normals(st, 2));

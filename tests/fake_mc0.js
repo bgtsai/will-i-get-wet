@@ -30,7 +30,7 @@ self.addEventListener('message', e => {
   const d = e.data;
   if (d.__wigw) { postMessage({ leaked: true }); return; }
   if (d.canvas) {
-    gl = d.canvas.getContext('webgl2', { preserveDrawingBuffer: false }); ubo = gl.createBuffer(); vao = gl.createVertexArray();
+    gl = d.canvas.getContext('webgl2', { preserveDrawingBuffer: false, stencil: true }); ubo = gl.createBuffer(); vao = gl.createVertexArray();
     const b = gl.createBuffer(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([.36, -.04, .44, -.04, .44, .04, .36, -.04, .44, .04, .36, .04]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     line = mk('#version 300 es\nprecision mediump float;uniform sampler2D materialParams_dashTexture;out vec4 o;void main(){o=texture(materialParams_dashTexture,vec2(0.))*0.+vec4(1.);}');
