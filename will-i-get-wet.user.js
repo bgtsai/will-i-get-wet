@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.17.1
+// @version      1.17.2
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -316,7 +316,7 @@
         layoutKey: '',              // 上次排面板時的「左側面板右緣｜視窗寬」
         ribbon: null,               // 地圖色帶的狀態，見 ensureRibbon()// Google 左側面板是我們收起來的（關閉時才展開回去）
         lastSelected: null,         // { key, names }：左側面板收著時讀不到地點名稱，同一條路線沿用上次的
-        initialDataKey: '',         // 頁面載入當下的路線（停靠點＋交通方式）；只有它能用 preload 補抓
+        signedUrl: '',              // Google 開頁面時那個帶 sig= 的路線網址（回應是加密的，見 armInterceptors）
         usedCaptureAt: 0,           // 這次畫面用的是哪一份路線資料（capturedDirections.at）
         routeMismatch: '',          // 選出來的路線跟 Google 清單上選中那列對不上：不畫色帶，ⓘ 變紅
         lastRouteKey: '',
@@ -709,7 +709,7 @@
         };
         if (source !== 'refetch') state.sawIntercept = true;
         log('已收下路線資料', (text.length / 1024).toFixed(1) + 'KB｜可用路線', usable.length, '條｜來源',
-            source || '攔截');
+            source === 'page' ? '開頁面時 Google 用的那份' : source || '攔截');
         // Google 自己重新規劃（依路況更新、改了路線）時，畫面上的清單會換掉，
         // 網址卻可能完全沒變——以前只看網址，色帶就一直停在舊路線（2026-11-25 實測）。
         // 攔到同一條路線的新資料、內容又不一樣，就重算。自己補抓的不觸發，免得繞圈。
@@ -746,6 +746,8 @@
             const c = state.capturedDirections;
             if (!c) return null;
             if (c.dataKey === dataKey) return c;
+            // 開頁面時收的那份，當時網址可能還沒有座標（Google 稍後才補上）：它就是現在這條
+            if (c.source === 'page' && !c.dataKey) { c.dataKey = dataKey; return c; }
             return (state.usedCaptureAt && c.at > state.usedCaptureAt && c.source !== 'refetch') ? c : null;
         };
         const until = Date.now() + DIRECTIONS_WAIT_MS;
@@ -814,6 +816,17 @@
         }
     }
 
+    /** Google 解開的內容如果是路線資料（開頭是它慣用的防劫持前綴），收下來 */
+    function keepDecrypted(buf) {
+        try {
+            if (!buf || buf.byteLength < 1000) return;
+            const bytes = new Uint8Array(buf);
+            if (bytes[0] !== 0x29 || bytes[1] !== 0x5d || bytes[2] !== 0x7d) return;       // )]}
+            const url = state.signedUrl || [...document.querySelectorAll('link[href]')].map(l => l.href).find(h => DIRECTIONS_URL_RE.test(h));
+            if (url) keepIfDirections(url, new TextDecoder().decode(bytes), 'page');
+        } catch (err) { log('讀不到解開的路線資料｜', err.message); }
+    }
+
     /** 真正的網頁 window。用了 GM_* 授權後腳本跑在沙箱裡，很多操作必須經由它才有效 */
     function pageWindow() {
         return (typeof unsafeWindow !== 'undefined' && unsafeWindow) || window;
@@ -852,6 +865,10 @@
             w.fetch = function (...args) {
                 const reqUrl = String((args[0] && args[0].url) || args[0]);
                 if (state.ownFetches.has(reqUrl)) return origFetch.apply(this, args);
+                if (DIRECTIONS_URL_RE.test(reqUrl) && /[?&]sig=/.test(reqUrl)) {
+                    state.signedUrl = reqUrl;
+                    return origFetch.apply(this, args);      // 內容是加密的，解密時才收
+                }
                 return origFetch.apply(this, args).then(res => {
                     // 一定要 clone：把 body 讀掉會讓網站自己拿不到資料
                     res.clone().text()
@@ -861,7 +878,19 @@
                 });
             };
         }
-        log('攔截器已架設（XHR + fetch）｜環境=', w === window ? '沙箱（可能無效）' : 'unsafeWindow');
+        // 開頁面時的路線資料是加密的（AES-GCM），Google 用瀏覽器的 crypto.subtle 解開。在解開的那一刻收下同一份：
+        // 事後拿同一個網址再要一次，Google 會照當下路況重算，可能給出另一條路線——表格、後備色帶就跟地圖對不上，
+        // 而長路線的清單只顯示到公里，比距離抓不出來（2026-12-17 使用者回報，v1.17.1 以前都是再要一次）
+        const SC = w.SubtleCrypto;
+        if (SC && SC.prototype && typeof SC.prototype.decrypt === 'function') {
+            const origDecrypt = SC.prototype.decrypt;
+            SC.prototype.decrypt = function () {
+                const res = origDecrypt.apply(this, arguments);
+                try { res.then(buf => keepDecrypted(buf), () => {}); } catch (err) { /* 只是旁聽 */ }
+                return res;
+            };
+        }
+        log('攔截器已架設（XHR + fetch＋解密）｜環境=', w === window ? '沙箱（可能無效）' : 'unsafeWindow');
     }
 
     // ── 解析 ──
@@ -3321,7 +3350,10 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             if (s === undefined) {
                 try {
                     // 改寫過的路線 shader 用改寫前的長度（簽名不變）
-                    s = gl.getAttachedShaders(p)
+                    // 固定頂點在前、片段在後：getAttachedShaders 的順序瀏覽器自己決定，Chrome 頂點在前、
+                    // Firefox 155 片段在前 → 一個程式都認不出來，換色整個停擺（2026-12-17 雲端 Firefox 量到）
+                    const isFs = sh => gl.getShaderParameter(sh, gl.SHADER_TYPE) === gl.FRAGMENT_SHADER ? 1 : 0;
+                    s = gl.getAttachedShaders(p).sort((a, b) => isFs(a) - isFs(b))
                         .map(sh => glr.srcLen.get(sh) || (gl.getShaderSource(sh) || '').length).join('/');
                 } catch (e) { s = '?'; }
                 glr.sig.set(p, s);
