@@ -3,16 +3,15 @@
 在 Google 地圖路線上看沿途各時段的降雨機率。原名 RouteRain（browser-tools/route-rain），2026-12-17 搬來。歷史在 docs/開發紀錄.md，不要累積在這裡。
 
 ## 目前狀態
-- main 與 dev：v1.17.2，**使用者確認 Firefox 換色與粗色帶都正常**（2026-12-17）。舊的 Route Rain 已刪；Chrome 多裝的那份新版刪了沒，還沒回答。
-- **v1.18.1 在分支 bg-worker（修毛刺、拉近時加寬），使用者 2026-12-17 實測沒問題**，還沒進 dev／main。預設改成背景執行緒畫粗色帶、一直顯示；設定裡「地圖色帶」可換回舊做法或疊在地圖上。
+- main：**v1.18.1（2026-12-17 轉正，使用者實測沒問題）**。背景執行緒畫粗色帶、一直顯示；設定裡「地圖色帶」可換回舊做法或疊在地圖上。使用者同意這次直接合併，沒走 dev.js，所以 **dev 分支還停在 v1.17.2**。
 - 氣象資料：改由 Dispatcher V3（Google Apps Script，watchingeye2K/RSS_workflows 的 dispatcher/targets/will_i_get_wet.json）每小時 30 分觸發，GitHub 排程與間隔檢查已拿掉。16:46 手動執行 `tick` 觸發成功，token 沒問題。
 - Dispatcher V3 今天停擺約 2 小時 20 分（15:52～18:12），18:12、18:24 已自己恢復，沒有重建觸發器，原因不明（知識庫 25 第 ⑪ 節）。
 - 除錯外殼：使用者已裝（4.0.0.1），目前關閉待命。
-- 正式版機制：document-start 刪 OffscreenCanvas／transferControlToOffscreen，逼 Google 在主執行緒用 WebGL 畫，再改寫線條 shader 換路線色。細節見知識庫 12 第 ⑥ 節。
+- 舊做法（設定可選、失敗時退回）的機制：document-start 刪 OffscreenCanvas／transferControlToOffscreen，逼 Google 在主執行緒用 WebGL 畫，再改寫線條 shader 換路線色。細節見知識庫 12 第 ⑥ 節。
 
 ## 下一步
-### 1. 轉正（使用者已確認沒問題）
-放進 dev 再到 main，照知識庫 33 第 ⑪ 節用 dev.js。clone userscript-dev-shell 跟改憑證寫在同一個指令裡被擋，不知道擋的是哪一個；先問使用者能不能執行 dev.js。
+### 1. 下次改腳本前先補齊 dev
+dev 停在 v1.17.2，先讓它跟 main 一樣再開工。執行 userscript-dev-shell 的 dev.js 前先問使用者。
 
 ### 2. 舊 repo 剩下的（做之前先問）
 browser-tools 的 route-rain/ 與氣象排程 2026-12-17 已刪。還留著：分支 rr-dev、rr-diag-20261209（雲端刪不了，要使用者手動），以及 git 歷史裡的住家座標。已提醒他換 RSS 訂閱網址。
@@ -33,15 +32,8 @@ browser-tools 的 route-rain/ 與氣象排程 2026-12-17 已刪。還留著：�
 - 雲端測試的 console 不要整個印出來（按鈕狀態每半秒一行，很吃上下文）。
 - 這是公開 repo：使用者給的路線網址含住家座標，不要放進來；測試用 tests/lab/url.txt（起終點已換成台北車站）。舊 repo 的 docs 與測試資料裡還有，清舊檔時一起刪（git 歷史仍會留著，怎麼處理先問他）。
 
-## 實驗：背景執行緒畫色帶（分支 bg-worker，2026-12-17）
-- 設定鍵 `bgRibbon`：`'always'`＝常態粗色帶（光暈＋掃描線）、`'auto'`＝滑鼠在面板上才粗、false（預設）＝舊做法。還沒有介面開關，正式版不受影響。
-- 做法：包住名叫 mc0 的 Worker，在裡面「線都畫完、第一個地名之前」畫自己的三角形（`bgWorkerMain`）；網格在主執行緒算好整包交過去（`bgPush`）。Google 的藍線完全被蓋住，**不需要換色**。
-- 鏡頭：Google 每幀上傳 2048 bytes 的 FrameUniforms（Filament）。第 128 個數字起是 clipFromWorld；第 220 個起是「世界 → 地球座標」（x 向東、y 高度、z 向南，經度 0／赤道為原點，一圈 2^30）。世界座標的原點是鏡頭本身，不是地面。平移量是 32 位元小數，只準到約 1 公尺，用圖磚原點（512 的倍數）校正回來（`origin`）。
-- 雲端驗過（tests/lab/check_bg.py）：11、16.5、17.8 級都貼在路上、在地名底下；點格子飛過去正常；每幀約 0.14 毫秒（CPU）。
-- 還沒做：使用者 Chrome 量速度（原樣／現在的做法／常態粗色帶／細色帶）、Firefox、旋轉與傾斜、標記點與面板收合、Google 改版時的自我檢查與退回、設定介面。
-
 ## 使用者定案
-- 粗色帶一直顯示，用背景執行緒畫（2026-12-17 改定；推翻先前「只在滑鼠在面板上、地圖沒在動時畫」）。v1.18.0 做好、等確認；正式版 v1.17.2 還是舊做法。
+- 粗色帶一直顯示，用背景執行緒畫（2026-12-17 改定；推翻先前「只在滑鼠在面板上、地圖沒在動時畫」）。v1.18.1 起是正式版。
 - 這次不做：深色主題（Google 網頁版沒有）、天氣更新頻率（排程每小時，實際一天 2～3 次）。
 
 ## 怎麼測

@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.17.2
+// @version      1.18.1
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -221,7 +221,14 @@
     const KEY_SOURCE_MODE = 'forecastSourceMode';   // 'github'（預設）｜'api'
     const KEY_PANEL_HEIGHT = 'panelHeight';         // 使用者拖拉過的面板高度（px）
     const KEY_PALETTE = 'ribbonPalette';            // 'k2'｜'m'
-    const KEY_GL = 'glRibbon';                      // 色帶畫進地圖裡（實驗）；false＝不攔 Google 的繪圖
+    const KEY_BG = 'bgRibbon';                      // 'always'（預設）＝在 Google 的背景執行緒裡畫粗色帶；false＝舊做法（逼回主執行緒、只換路線顏色）
+    const KEY_BG_FAIL = 'bgRibbonFail';             // 上次背景執行緒做法失敗的紀錄 { ver, at, why }：先用舊做法，過一陣子再試
+    const KEY_GL = 'glRibbon';                      // 色帶畫進地圖裡；false＝不碰 Google 的繪圖，疊在地圖上
+
+    const SCRIPT_VER = typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '';
+
+    /** 地圖色帶的畫法：'always'＝背景執行緒粗色帶、'line'＝舊做法（平常只換路線顏色）、'over'＝疊在地圖上 */
+    const getRibbonMode = () => !GM_getValue(KEY_GL, true) ? 'over' : GM_getValue(KEY_BG, 'always') ? 'always' : 'line';
 
     function getSourceMode() {
         const v = GM_getValue(KEY_SOURCE_MODE, 'github');
@@ -1789,14 +1796,17 @@
 
         const CWA_KEY_PATTERN = /^CWA-[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
 
-        const curMode = getSourceMode();
+        const curMode = getSourceMode(), curRibbon = getRibbonMode();
         // 配色選了就即時套用（預覽）；取消／Esc／點背景關掉時改回原本的
         const curPal = state.paletteKey || getPaletteKey();
         box.innerHTML = `
 <div class="${PREFIX}-mtitle">設定</div>
-<label class="${PREFIX}-f" style="flex-direction:row;align-items:center;gap:8px">
-  <input type="checkbox" name="glRibbon" ${GM_getValue(KEY_GL, true) ? 'checked' : ''}>
-  <span>色帶畫進地圖裡（實驗；在地名底下、縮放同步。改了要重新整理頁面）</span>
+<label class="${PREFIX}-f">
+  <span class="${PREFIX}-flabel">地圖色帶</span>
+  <span class="${PREFIX}-hint">改了要重新整理頁面才會生效</span>
+  <select name="ribbonMode">${[['always', '粗色帶，一直顯示（推薦）'], ['line', '平常只換路線顏色，滑鼠在面板上才變粗'], ['over', '疊在地圖上（前兩種不正常時才用）']].map(([k, t]) => `
+    <option value="${k}" ${k === curRibbon ? 'selected' : ''}>${t}</option>`).join('')}
+  </select>
 </label>
 <div class="${PREFIX}-f">
   <span class="${PREFIX}-flabel">色帶配色</span>
@@ -1898,10 +1908,12 @@ ${field('API 授權碼',
                 GM_setValue(KEY_CWA, cwaValue);
                 GM_setValue(KEY_SOURCE_MODE, modeValue);
                 GM_setValue(KEY_PALETTE, palValue);
-                const glOn = !!box.querySelector('input[name="glRibbon"]').checked;
-                if (glOn !== GM_getValue(KEY_GL, true)) {
-                    GM_setValue(KEY_GL, glOn);
-                    if (!glOn) glBreak('已在設定關閉');   // 立刻退回 SVG；攔截本身要重新整理才會拿掉
+                const rib = box.querySelector('select[name="ribbonMode"]').value;
+                if (rib !== curRibbon) {
+                    GM_setValue(KEY_GL, rib !== 'over');
+                    if (rib !== 'over') GM_setValue(KEY_BG, rib === 'always' ? 'always' : false);
+                    if (rib === 'always') GM_setValue(KEY_BG_FAIL, null);      // 使用者自己選回來：不管上次失敗過，再試一次
+                    if (rib === 'over') { bgStop('已在設定關閉'); glBreak('已在設定關閉'); }   // 立刻疊在地圖上；攔截本身要重新整理才會拿掉
                 }
                 back.remove();
                 log('設定已儲存');
@@ -3110,8 +3122,9 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             `路線比對：${meta.matchNote}`,
             `時間依據：${meta.timeBasis || '不含路況'}`,
             glLive() ? '地圖色帶：畫在地圖裡（在地名、圖示底下，縮放時同步）'
-                : `地圖色帶：疊在地圖上（${mapOffscreen() ? 'Google 改在背景執行緒繪製地圖，攔不到' : glr.broken || '還沒接上地圖的繪製'}）`,
+                : `地圖色帶：疊在地圖上（${glr.broken || (bgr.on ? '還沒接上地圖的繪製' : mapOffscreen() ? 'Google 改在背景執行緒繪製地圖，攔不到' : '還沒接上地圖的繪製')}）`,
         ];
+        if (bgr.lastFail) lines.push(`粗色帶一直顯示目前停用（${bgr.lastFail}），用舊畫法：平常只換路線顏色`);
         const warnings = [];
         // 選出來的路線跟 Google 清單上選中那列對不上：色帶不畫（drawRibbon 看 state.routeMismatch）
         if (state.routeMismatch) {
@@ -3120,6 +3133,10 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         }
         if (rt.colorMiss >= RT_COLOR_MISS_MAX && !rt.colorHits) {
             warnings.push('⚠ 認不出 Google 選中路線的顏色（配色可能改了），地圖換色改用形狀判斷，替代路線可能也被塗色。');
+        }
+        const bgErr = bgr.why && bgLastFail();
+        if (bgErr) {
+            warnings.push(`⚠ 粗色帶畫不進地圖（${bgErr.why}），這一頁先疊在地圖上。重新整理後會改用舊畫法：平常只換路線顏色，滑鼠在面板上才變粗。`);
         }
         if (meta.failures && meta.failures.length) warnings.push(`取得失敗：${meta.failures.join('、')}`);
         pop.innerHTML =
@@ -3319,18 +3336,397 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
 
     /** WebGL 模式目前能用嗎（最近 GL_STALE_MS 內注入成功過，或至少拿到過相機且沒壞） */
     function glLive() {
+        if (bgr.ready) return true;
         return !glr.broken && glr.frame > 0 && !!glr.cam;
     }
 
     // 效能統計（v1.13.1）：各掛勾累計花的時間，window.__rrRoute.prof 讀得到（ms、次數）
     const PROF = {};
     const pf = (k, t0) => { const e = PROF[k] || (PROF[k] = [0, 0]); e[0] += performance.now() - t0; e[1]++; };
+
+    // ── 背景執行緒畫色帶（v1.18.0）──
+    // Google 把地圖交給名叫 mc0 的 Worker 用 WebGL2（Filament）畫。這裡不再逼它退回主執行緒，而是把一小段程式放進那個 Worker：
+    // 在「線都畫完、第一個地名之前」插入自己的三角形。網格仍在主執行緒算（算多久都不會卡到地圖），算好整包交過去。
+    const bgr = { on: false, ready: false, port: null, cam: null, camAt: 0, sent: null, geoCache: null, stat: null, why: '', miss: 0 };
+    const BG_REMESH_ZOOM = 0.5;         // 縮放差這麼多級才重算網格（折線簡化的細度跟級數有關）
+    const BG_READY_S = 20;              // 面板開著、地圖看得見，這麼多秒還沒看到背景執行緒畫地圖＝Google 改了
+    const BG_CHECK_MS = 2000;           // 拿背景執行緒算的鏡頭跟網址比對，每隔這麼久一次
+    const BG_CHECK_STILL_MS = 2500;     // 地圖停下這麼久才比：網址比畫面晚更新
+    const BG_CHECK_MISSES = 3;          // 連續這麼多次對不上才算壞
+    const BG_CHECK_ZOOM = 0.3, BG_CHECK_PX = 40;
+    const BG_RETRY_MS = 7 * 86400e3;    // 失敗後這麼久（或腳本換版）再試一次
+
+    /** 在 Worker 裡執行；整個函式會轉成文字，不能引用外面的任何東西 */
+    function bgWorkerMain(cfg) {
+        const P = self.WebGL2RenderingContext && self.WebGL2RenderingContext.prototype;
+        if (!P) return;
+        const U = 1073741824, FRAME_BYTES = 2048, OBJ_BYTES = 256;      // 世界一圈 2^30 單位；鏡頭參數、物件參數的大小
+        const R = { port: null, gl: null, mesh: null, mark: null, dpr: 1, F: null, objs: null, drawn: 0, err: '', fix: 0, cost: 0, frames: 0 };
+        const say = m => { if (R.port) R.port.postMessage(m); };
+        const fail = e => { R.err = String(e && e.message || e); R.dead = true; say({ err: R.err }); };
+        // 狀態自己記：問 GPU 要同步等待。程式在 Google 建畫布之前就掛上，每次設定都會經過
+        const st = { en: {}, ab: null, vao: null, prog: null, bf: [1, 0, 1, 0], be: [32774, 32774], dm: true, cm: [true, true, true, true] };
+        const o = {};
+        const wrap = (n, f) => { const q = P[n]; o[n] = q; P[n] = function (a, b, c, d, e) { if (!R.busy) f.call(this, a, b, c, d, e); return q.apply(this, arguments); }; };
+        wrap('enable', c => { st.en[c] = true; });
+        wrap('disable', c => { st.en[c] = false; });
+        wrap('bindBuffer', (t, b) => { if (t === 34962) st.ab = b; });
+        wrap('bindVertexArray', v => { st.vao = v; });
+        wrap('blendFunc', (a, b) => { st.bf = [a, b, a, b]; });
+        wrap('blendFuncSeparate', (a, b, c, d) => { st.bf = [a, b, c, d]; });
+        wrap('blendEquation', a => { st.be = [a, a]; });
+        wrap('blendEquationSeparate', (a, b) => { st.be = [a, b]; });
+        wrap('depthMask', m => { st.dm = m; });
+        wrap('colorMask', (a, b, c, d) => { st.cm = [a, b, c, d]; });
+        // 模板（光暈「每個像素只畫一次」借一個位元）：正反面分開記
+        st.sf = { 1028: [519, 0, 0xffffffff], 1029: [519, 0, 0xffffffff] }; st.so = { 1028: [7680, 7680, 7680], 1029: [7680, 7680, 7680] }; st.sm = { 1028: 0xffffffff, 1029: 0xffffffff }; st.cs = 0;
+        const faces = (f, g) => { if (f !== 1029) g(1028); if (f !== 1028) g(1029); };
+        wrap('stencilFunc', (a, b, c) => faces(0, f => { st.sf[f] = [a, b, c]; }));
+        wrap('stencilFuncSeparate', (q, a, b, c) => faces(q, f => { st.sf[f] = [a, b, c]; }));
+        wrap('stencilOp', (a, b, c) => faces(0, f => { st.so[f] = [a, b, c]; }));
+        wrap('stencilOpSeparate', (q, a, b, c) => faces(q, f => { st.so[f] = [a, b, c]; }));
+        wrap('stencilMask', m => faces(0, f => { st.sm[f] = m; }));
+        wrap('stencilMaskSeparate', (q, m) => faces(q, f => { st.sm[f] = m; }));
+        wrap('clearStencil', v => { st.cs = v; });
+        // 程式分類：有虛線貼圖的是線、有字型貼圖的是地名
+        const kindS = new WeakMap(), kindP = new WeakMap();
+        wrap('shaderSource', (sh, t) => { kindS.set(sh, /materialParams_dashTexture/.test(t) ? 1 : /materialParams_(GlyphAtlas|baseColor)\b/i.test(t) || /materialParams_\w*[gG]lyph/.test(t) ? 2 : 0); });
+        wrap('attachShader', (p, sh) => { const k = kindS.get(sh); if (k) kindP.set(p, k); });
+        let sawLine = false, done = false;
+        wrap('useProgram', function (p) {
+            st.prog = p;
+            const k = kindP.get(p);
+            if (k === 1) sawLine = true;
+            else if (k === 2 && sawLine && !done) { done = true; draw(this); }
+        });
+        const floats = (src, off, len) => {
+            if (!ArrayBuffer.isView(src)) return null;
+            const b = src.byteOffset + (off || 0) * (src.BYTES_PER_ELEMENT || 1);
+            return len && !(b & 3) ? new Float32Array(src.buffer, b, (len * (src.BYTES_PER_ELEMENT || 1)) >> 2) : null;
+        };
+        const takeObjs = f => { if (f && f.length >= OBJ_BYTES / 4) R.objs = f.slice(0, Math.min(f.length, OBJ_BYTES / 4 * 24)); };
+        wrap('bufferData', (t, src, use, off, len) => {
+            if (t !== 35345 || !len) return;
+            if (len === FRAME_BYTES) { const f = floats(src, off, len); if (f) R.F = f.slice(0, 240); sawLine = false; done = false; }
+        });
+        wrap('bufferSubData', (t, at, src, off, len) => { if (t === 35345 && at === 0 && len >= OBJ_BYTES && len % OBJ_BYTES === 0) takeObjs(floats(src, off, len)); });
+
+        /** 鏡頭在地球上的絕對位置。鏡頭參數是 32 位元小數，大數字只準到 32 單位（約 1 公尺）：拿圖磚原點（512 的倍數）校正回來 */
+        function origin(F) {
+            const T = [F[232], F[233], F[234]], v = [];
+            const O = R.objs;
+            if (O) for (let i = 0; i + 16 <= O.length; i += OBJ_BYTES / 4) {
+                const x = O[i + 12], y = O[i + 13], z = O[i + 14];
+                if (!x && !z) continue;
+                const ax = F[220] * x + F[224] * y + F[228] * z + T[0], az = F[222] * x + F[226] * y + F[230] * z + T[2];
+                v.push([Math.round(ax / 512) * 512 - ax, Math.round(az / 512) * 512 - az]);
+            }
+            R.fix = 0;
+            for (const a of v) {
+                if (Math.abs(a[0]) > 40 || Math.abs(a[1]) > 40) continue;
+                const n = v.filter(b => Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5).length;
+                if (n >= 3 && n > R.fix) { R.fix = n; R.dx = a[0]; R.dz = a[1]; }
+            }
+            return R.fix ? [T[0] + R.dx, T[1], T[2] + R.dz] : T;
+        }
+        function setup(gl) {
+            const sh = (t, src) => { const s = gl.createShader(t); o.shaderSource.call(gl, s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, 35713)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+            const prog = (vs, fs, names) => {
+                const p = gl.createProgram(), L = {};
+                o.attachShader.call(gl, p, sh(35633, vs)); o.attachShader.call(gl, p, sh(35632, fs)); gl.linkProgram(p);
+                if (!gl.getProgramParameter(p, 35714)) throw new Error(gl.getProgramInfoLog(p));
+                for (const u of names) L[u] = gl.getUniformLocation(p, u);
+                return { p, L };
+            };
+            // 兩份：0＝整條色帶（大，很少換）、1＝標記點（6 個頂點，滑鼠每移一格就換）
+            const vb = [[cfg.segVs, cfg.segFs, cfg.segAttrs, ['pass', 'hw', 'ring', 'F', 'O', 'G', 'GA']], [cfg.vs, cfg.fs, cfg.attrs, []]].map(([vs, fs, attrs, us]) => {
+                const P1 = prog(vs, fs, ['C0', 'CX', 'CY', 'k', 'a', 'iw', 'dpr', ...us]), stride = attrs.reduce((n, x) => n + x[1], 0);
+                const vao = gl.createVertexArray(), buf = gl.createBuffer();
+                o.bindVertexArray.call(gl, vao); o.bindBuffer.call(gl, 34962, buf);
+                let at = 0;
+                for (const [n, c] of attrs) { const l = gl.getAttribLocation(P1.p, n); if (l >= 0) { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, c, 5126, false, stride * 4, at * 4); } at += c; }
+                return { ...P1, vao, buf, stride };
+            });
+            const stencil = gl.getParameter(3415) > 0;
+            // 顯示卡重置後這些物件全部作廢，下一幀重建；同一個畫布只掛一次
+            if (R.gl !== gl && gl.canvas && gl.canvas.addEventListener) gl.canvas.addEventListener('webglcontextlost', () => { R.lost = true; });
+            for (const M of [R.mesh, R.mark]) if (M) M.up = false;
+            Object.assign(R, { gl, vb, stencil, lost: false });
+        }
+        // 鏡頭位置回報給主執行緒（算級數、確認飛到了沒、自我檢查）。移動中最多每 CAM_MS 一次，停下時補最後一次
+        const CAM_MS = 80;
+        let cam = null, camSent = -1e9, camTimer = 0;
+        const sendCam = () => { camTimer = 0; camSent = performance.now(); say({ cam }); };
+        const noteCam = c => {
+            if (cam && Math.abs(cam.z - c.z) < 1e-4 && Math.abs(cam.x - c.x) < 1e-9 && Math.abs(cam.y - c.y) < 1e-9 && cam.pitch === c.pitch) return;
+            cam = c;
+            if (!camTimer) camTimer = setTimeout(sendCam, Math.max(0, camSent + CAM_MS - performance.now()));
+        };
+        /** 粗色帶：跟舊做法加粗 Google 線段同一套——每段各自加粗、兩端圓頭；光暈（由內往外分圈、每個像素只畫一次）→ 外框 → 填色 */
+        function thick(gl, L, pal, n, z) {
+            // 外框至少 cfg.frame，而且比 Google 的線寬 cfg.over：它拉近時會變粗，蓋不住就露出深藍邊
+            const G = cfg.gw; let j = 1;
+            while (j < G.length - 1 && z > G[j][0]) j++;
+            const [z0, w0] = G[j - 1], [z1, w1] = G[j], gw = w0 + (w1 - w0) * Math.min(1, Math.max(0, (z - z0) / (z1 - z0)));
+            const add = (Math.max(cfg.frame, gw + cfg.over) - cfg.frame) / 2;
+            gl.uniform3fv(L.F, pal.F); gl.uniform3fv(L.O, pal.O); gl.uniform3fv(L.G, pal.G); gl.uniform1fv(L.GA, pal.GA);
+            const go = (pass, hw) => { gl.uniform1f(L.pass, pass); gl.uniform1f(L.hw, hw); };
+            if (R.stencil) {
+                o.enable.call(gl, 2960); o.stencilMask.call(gl, 128); o.stencilFunc.call(gl, 517, 128, 128); o.stencilOp.call(gl, 7680, 7680, 7681);
+                o.clearStencil.call(gl, 0); gl.clear(1024);
+                go(2, cfg.glow + add);
+                for (const q of cfg.rings) { gl.uniform1f(L.ring, q + add); gl.drawArrays(4, 0, n); }
+                gl.clear(1024); o.disable.call(gl, 2960);
+            }
+            go(3, cfg.frame / 2 + add); gl.drawArrays(4, 0, n);
+            go(4, cfg.fill / 2 + add); gl.drawArrays(4, 0, n);
+        }
+        function draw(gl) {
+            const t0 = performance.now();
+            R.frames++;
+            const F = R.F;
+            if (R.dead || !F) return;
+            R.busy = true;
+            try {
+                if (R.gl !== gl || R.lost) { if (gl.isContextLost()) return; setup(gl); }
+                // 鏡頭矩陣 f[0] 在第 128 個數字起；世界 → 地球座標在第 220 個起（x 向東、z 向南）
+                const m = (r, x, y, z, w) => F[128 + r] * x + F[132 + r] * y + F[136 + r] * z + F[140 + r] * w;
+                const inv = (x, y, z) => [F[220] * x + F[221] * y + F[222] * z, F[224] * x + F[225] * y + F[226] * z, F[228] * x + F[229] * y + F[230] * z];
+                const e = inv(1, 0, 0), q = inv(0, 0, 1);
+                const CX = [0, 1, 2, 3].map(r => m(r, e[0], e[1], e[2], 0)), CY = [0, 1, 2, 3].map(r => m(r, q[0], q[1], q[2], 0));
+                // 世界座標的原點是鏡頭本身，離地 F[233]；傾斜時畫面中心的地面更遠
+                const down = m(3, 0, -1, 0, 0), W = F[233] / down, cw = gl.drawingBufferWidth / R.dpr;
+                // 焦距（px）÷ 到畫面中心的距離＝1 單位幾 px；用矩陣第一列的長度，旋轉、傾斜都不影響
+                const px = Math.hypot(F[128], F[132], F[136]) * cw / 2 / W;
+                const z = Math.log2(px * U / 256);
+                const T = origin(F);
+                // 畫面正中央對到地面的哪裡：解 裁切座標 x＝y＝0
+                const g0 = inv(0, -T[1], 0), b0 = m(0, g0[0], g0[1], g0[2], 1), b1 = m(1, g0[0], g0[1], g0[2], 1), det = CX[0] * CY[1] - CX[1] * CY[0];
+                const gx = (b1 * CY[0] - b0 * CY[1]) / det, gy = (b0 * CX[1] - b1 * CX[0]) / det;
+                if (!(px > 0) || !isFinite(z) || !isFinite(gx) || !isFinite(gy)) throw new Error('鏡頭參數看不懂');
+                noteCam({ z, x: (T[0] + gx) / U + 0.5, y: (T[2] + gy) / U + 0.5, pitch: Math.round(Math.acos(Math.min(1, down)) * 1800 / Math.PI) / 10 });
+                const list = [R.mesh, R.mark];
+                if (list.some(M => M && M.verts.length)) {
+                    for (const c of [2929, 2960, 2884, 3089]) o.disable.call(gl, c);
+                    o.enable.call(gl, 3042); o.blendEquation.call(gl, 32774); o.blendFunc.call(gl, 1, 771);
+                    o.depthMask.call(gl, false); o.colorMask.call(gl, true, true, true, true);
+                    list.forEach((M, i) => {
+                        if (!M || !M.verts.length) return;
+                        const { p, L, vao, buf, stride } = R.vb[i], n = M.verts.length / stride;
+                        const d = inv(M.o[0] * U - T[0], -T[1], M.o[1] * U - T[2]);
+                        o.useProgram.call(gl, p); o.bindVertexArray.call(gl, vao); o.bindBuffer.call(gl, 34962, buf);
+                        if (!M.up) { o.bufferData.call(gl, 34962, M.verts, 35044); M.up = true; }
+                        gl.uniform4fv(L.CX, CX); gl.uniform4fv(L.CY, CY);
+                        gl.uniform4f(L.C0, m(0, d[0], d[1], d[2], 1), m(1, d[0], d[1], d[2], 1), m(2, d[0], d[1], d[2], 1), m(3, d[0], d[1], d[2], 1));
+                        gl.uniform1f(L.k, 1 / px); gl.uniform1f(L.iw, 1 / W); gl.uniform1f(L.dpr, R.dpr); gl.uniform1f(L.a, U / M.S);
+                        if (i === 1) { gl.drawArrays(4, 0, n); return; }
+                        thick(gl, L, M.pal, n, z);
+                    });
+                    R.drawn++;
+                }
+            } catch (err) { fail(err); } finally {
+                o.useProgram.call(gl, null);      // 接著就會執行 Google 自己的 useProgram
+                o.bindVertexArray.call(gl, st.vao); o.bindBuffer.call(gl, 34962, st.ab);
+                for (const c of [2929, 2960, 2884, 3089, 3042]) (st.en[c] ? o.enable : o.disable).call(gl, c);
+                o.blendFuncSeparate.apply(gl, st.bf); o.blendEquationSeparate.apply(gl, st.be); o.depthMask.call(gl, st.dm); o.colorMask.apply(gl, st.cm);
+                for (const f of [1028, 1029]) { o.stencilFuncSeparate.call(gl, f, ...st.sf[f]); o.stencilOpSeparate.call(gl, f, ...st.so[f]); o.stencilMaskSeparate.call(gl, f, st.sm[f]); }
+                o.clearStencil.call(gl, st.cs);
+                R.busy = false;
+                R.cost += performance.now() - t0;
+            }
+        }
+        // 靜止時換了內容：把 Google 上一個畫面回呼再排一次
+        const raf = self.requestAnimationFrame;
+        let last = null;
+        if (raf) self.requestAnimationFrame = function (cb) { return raf.call(self, t => { const f = R.frames; const r = cb(t); if (R.frames !== f) last = cb; return r; }); };
+        const redraw = () => { const f = R.frames; if (raf) raf.call(self, t => { if (R.frames === f && last) last(t); setTimeout(() => say({ redrew: R.frames !== f }), 120); }); };
+        const onMsg = ev => {
+            const d = ev.data;
+            if (d.stop) { R.dead = true; R.mesh = R.mark = null; redraw(); }
+            else if (d.draw) { if ('mesh' in d.draw) R.mesh = d.draw.mesh; R.mark = d.draw.mark; R.dpr = d.draw.dpr; redraw(); }
+            else if (d.stat) say({ stat: { drawn: R.drawn, frames: R.frames, fix: R.fix, dx: R.dx, dz: R.dz, err: R.err, cost: R.cost, objs: R.objs && R.objs.length, last: !!last } });
+        };
+        self.addEventListener('message', ev => {
+            if (!ev.data || !ev.data.__wigw) return;
+            ev.stopImmediatePropagation();
+            R.dpr = ev.data.dpr; R.port = ev.ports[0]; R.port.onmessage = onMsg; say({ hi: 1, fatal: self.__wigwFatal || '' });
+        });
+    }
+
+    const BG_VS = `attribute vec2 aP,aN,aQ;attribute float aK,aG;attribute vec3 aF,aO;
+uniform vec4 C0,CX,CY;uniform float k,a,iw;varying vec2 vQ;varying float vK,vG;varying vec3 vF,vO;
+void main(){vQ=aQ;vK=aK;vG=aG;vF=aF;vO=aO;vec2 p=aP*a;float w=max((C0+CX*p.x+CY*p.y).w*iw,0.);p+=(aK>1.5?aQ:aN*aQ.x)*k*w;gl_Position=C0+CX*p.x+CY*p.y;}`;   // w：傾斜時遠近不同，寬度照離鏡頭的距離補，畫面上才一樣粗
+
+    // 每段一個四邊形（兩端各多留半個寬度給圓頭）；片段算「離這一段多遠」，距離換成畫面 px（傾斜時每個像素各自換算）
+    const BG_SEG_U = 'precision highp float;uniform float k,iw,hw,pass;varying vec4 cA,cB;varying vec3 q;';
+    const BG_SEG_VS = BG_SEG_U + `attribute vec2 aC,aA,aB,aL;uniform vec4 C0,CX,CY;uniform float a;uniform vec3 F[5],O[5],G;uniform float GA[5];
+vec4 col(float l){int i=int(clamp(floor(l),0.,3.));float t=l-float(i);if(l>3.5)return vec4(pass<2.5?G:pass<3.5?O[4]:F[4],0.);
+ int j=i<3?i+1:3;return vec4(pass<2.5?G:pass<3.5?mix(O[i],O[j],t):mix(F[i],F[j],t),mix(GA[i],GA[j],t));}
+void main(){vec2 A=aA*a,B=aB*a,d=B-A;float L=length(d);d=L>0.?d/L:vec2(1.,0.);vec2 n=vec2(-d.y,d.x),e=aC.x<.5?A:B;
+ float h=(hw+1.)*1.1*k*max((C0+CX*e.x+CY*e.y).w*iw,0.);vec2 p=e+d*(aC.x<.5?-h:h)+n*aC.y*h;
+ q=vec3(dot(p-A,d),dot(p-A,n),L);cA=col(aL.x);cB=col(aL.y);gl_Position=C0+CX*p.x+CY*p.y;}`;
+    const BG_SEG_FS = BG_SEG_U + `uniform float dpr,ring;
+void main(){float t=clamp(q.x/max(q.z,1e-6),0.,1.),rd=length(vec2(q.x-t*q.z,q.y))/(k*iw/gl_FragCoord.w);vec4 c=mix(cA,cB,t);
+ if(pass<2.5){if(rd>ring)discard;float g=c.a*(1.-smoothstep(${GL_GLOW_FADE_FROM_PX.toFixed(1)},hw,rd));if(g<=.003)discard;gl_FragColor=vec4(c.rgb*g,g);return;}
+ float J=clamp((hw-rd)*dpr+.5,0.,1.);if(J<=0.)discard;if(mod(floor(gl_FragCoord.y/dpr),${RIBBON_SCAN_PITCH_PX.toFixed(1)})<1.)c.rgb*=${(1 - GL_SCAN_DARKEN).toFixed(3)};
+ gl_FragColor=vec4(c.rgb*J,J);}`;
+    // Google 選中路線在各縮放級的寬度（含深色邊，px；2026-12-17 真地圖截圖量的），中間內插
+    const BG_GOOGLE_W = [[13, 9], [15, 11], [16, 13], [17, 14], [18, 15.5], [19, 16.5], [20, 18], [21, 19]];
+    const BG_OVER_PX = 4;
+
+    /** 包住 Worker 建構子：只換 mc0 那一個。換不成就回 false，走舊做法 */
+    function armBgHook(w) {
+        if (!w.Worker || !w.OffscreenCanvas || !('transferControlToOffscreen' in w.HTMLCanvasElement.prototype)) return false;
+        const cfg = { vs: BG_VS, fs: GL_FS, segVs: BG_SEG_VS, segFs: BG_SEG_FS, segAttrs: [['aC', 2], ['aA', 2], ['aB', 2], ['aL', 2]], gw: BG_GOOGLE_W, over: BG_OVER_PX,
+            frame: RIBBON_FRAME_W_PX, fill: RIBBON_W_PX, glow: GL_GLOW_HALF_PX, rings: [5, 7, 9, 11, 13, 15, 17, GL_GLOW_HALF_PX],       // 比舊做法分得細：接點的缺角才看不出來
+           
+            attrs: [['aP', 2], ['aN', 2], ['aQ', 2], ['aK', 1], ['aF', 3], ['aO', 3], ['aG', 1]] };
+        const Real = w.Worker;
+        w.Worker = new w.Proxy(Real, {
+            construct(T, a) {
+                const opt = a[1];
+                if (!(opt && opt.name === 'mc0' && opt.type !== 'module')) return new T(...a);
+                try {
+                    const src = `(()=>{const base=new URL(${JSON.stringify(String(a[0]))},${JSON.stringify(location.href)});
+const L={};for(const k of ['href','origin','protocol','host','hostname','port','pathname','search','hash'])L[k]=base[k];L.toString=()=>base.href;
+try{Object.defineProperty(self,'location',{value:L,configurable:true})}catch(e){}
+const abs=u=>{try{return typeof u==='string'?new URL(u,base).href:u}catch(e){return u}};
+const f=self.fetch;self.fetch=function(u,o){return f.call(self,abs(u instanceof URL?u.href:u),o)};
+const xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u,...r){return xo.call(this,m,abs(String(u)),...r)};
+const is=self.importScripts;let pol=null;try{pol=trustedTypes.createPolicy('wigw-w',{createScriptURL:x=>x})}catch(e){}
+self.importScripts=(...a)=>is.apply(self,a.map(u=>{const s=abs(String(u));return pol?pol.createScriptURL(s):s}));
+try{(${bgWorkerMain.toString()})(${JSON.stringify(cfg)})}catch(e){console.error('[會淋到雨嗎] 背景執行緒',e)}
+try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message||e)||'?';throw e}})();`;
+                    let u = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+                    try { u = w.trustedTypes.createPolicy('wigw-bg', { createScriptURL: x => x }).createScriptURL(u); } catch (e) { /* 沒有 Trusted Types */ }
+                    const wk = new T(u, opt), ch = new MessageChannel();
+                    ch.port1.onmessage = bgMessage;
+                    // Google 重開一個 Worker 時，舊的那份狀態全部作廢
+                    Object.assign(bgr, { port: ch.port1, ready: false, hi: false, cam: null, sent: null });
+                    // 連程式都沒跑起來（例如 Google 開始擋 blob）：地圖會整片空白，不能留著
+                    wk.addEventListener('error', e => { if (!bgr.hi) bgFatal(e.message || '背景程式載入失敗'); });
+                    wk.postMessage({ __wigw: 1, dpr: w.devicePixelRatio || 1 }, [ch.port2]);
+                    return wk;
+                } catch (e) { bgFail('注入失敗：' + e.message); return new T(...a); }
+            },
+        });
+        bgr.on = true;
+        armPointerWatch();
+        setInterval(bgWatch, 1000);
+        try { w.__rrBg = { get state() { return { on: bgr.on, ready: bgr.ready, cam: bgr.cam, stat: bgr.stat, why: bgr.why, redrew: bgr.redrew, build: bgr.build, scene: !!glr.scene, broken: glr.broken }; }, ask() { bgr.port && bgr.port.postMessage({ stat: 1 }); } }; } catch (e) { /* 只是診斷 */ }
+        log('背景執行緒注入已架設');
+        return true;
+    }
+
+    function bgMessage(ev) {
+        if (ev.target !== bgr.port || bgr.why) return;      // 已經換掉的 Worker、或已經停用
+        const d = ev.data;
+        if (d.hi) { bgr.hi = true; if (d.fatal) bgFatal(d.fatal); return; }
+        if (d.err) { bgFail(d.err); return; }
+        if (d.stat) bgr.stat = d.stat;
+        if ('redrew' in d) { bgr.redrew = d.redrew; if (!d.redrew) askGoogleToDraw(); }     // 靜止時叫不動它自己的回呼，改請主執行緒那邊排一幀
+        if (d.cam) {
+            bgr.cam = d.cam; bgr.camAt = performance.now();
+            if (!bgr.ready) { bgr.ready = true; drawRibbon(); }
+            else if (!bgr.sent || Math.abs(d.cam.z - bgr.sent.z) > BG_REMESH_ZOOM) bgPush();
+        }
+    }
+
+    function bgStop(why) {
+        bgr.why = why; bgr.ready = false;
+        if (bgr.port) bgr.port.postMessage({ stop: 1 });
+    }
+
+    /** 背景執行緒做法不能用了：這一頁先疊在地圖上，記下來，下次開頁面改用舊做法 */
+    function bgFail(why) {
+        if (bgr.why) return;
+        bgStop(why);
+        GM_setValue(KEY_BG_FAIL, { ver: SCRIPT_VER, at: Date.now(), why });
+        glBreak('背景執行緒：' + why);
+        if (state.active && state.view) fillInfo(state.view);
+    }
+
+    /** Google 的地圖程式沒跑起來，整張地圖會是空的：記下失敗後重新整理一次。記得住才整理，才不會一直重來 */
+    function bgFatal(why) {
+        bgFail(why);
+        if (bgLastFail()) pageWindow().location.reload();
+    }
+
+    /** 還有效的失敗紀錄（同一版、BG_RETRY_MS 內）；沒有回 null */
+    function bgLastFail() {
+        const f = GM_getValue(KEY_BG_FAIL, null);
+        return f && f.ver === SCRIPT_VER && Date.now() - f.at < BG_RETRY_MS ? f : null;
+    }
+
+    /**
+     * 自我檢查（每秒一次）：靠的是 Google 沒公開的內部格式，改版時要自己發現。
+     * 1. 面板開著、地圖看得見，一直沒看到背景執行緒畫地圖；2. 算出來的鏡頭位置跟網址對不上（會把色帶畫在錯的地方）。
+     */
+    function bgWatch() {
+        if (bgr.why || !state.active || document.hidden || state.pageMode !== 'route' || !findMapCanvas()) { bgr.waited = 0; return; }
+        if (!bgr.ready) {
+            if ((bgr.waited = (bgr.waited || 0) + 1) >= BG_READY_S) bgFail('Google 沒有把地圖交給背景執行緒畫');
+            return;
+        }
+        const now = performance.now(), vp = readViewport();
+        if (!vp || !bgr.cam || bgr.cam.pitch > 1 || rt.flight || now - bgr.camAt < BG_CHECK_STILL_MS || now - (bgr.checkedAt || 0) < BG_CHECK_MS) return;
+        bgr.checkedAt = now;
+        const p = projectToPixel(vp.lat, vp.lon, 0);
+        const off = Math.hypot(p.x - bgr.cam.x * 256, p.y - bgr.cam.y * 256) * 2 ** bgr.cam.z;
+        const ok = Math.abs(vp.zoom - bgr.cam.z) <= BG_CHECK_ZOOM && off <= BG_CHECK_PX;
+        bgr.miss = ok ? 0 : bgr.miss + 1;
+        if (bgr.miss >= BG_CHECK_MISSES) bgFail(`鏡頭位置對不上（差 ${Math.round(off)} px、${(vp.zoom - bgr.cam.z).toFixed(2)} 級）`);
+    }
+
+    /** 把目前的內容交給背景執行緒：內容或級數變了才重算網格；只換標記點時只送標記點 */
+    function bgPush() {
+        if (!bgr.ready) return;
+        const sc = glr.scene, s = bgr.sent, dpr = pageWindow().devicePixelRatio || 1;
+        if (!sc || !sc.runs.length) { if (s) { bgr.sent = null; bgr.port.postMessage({ draw: { mesh: null, mark: null, dpr } }); } return; }
+        const z = s && s.geo === sc.geo && Math.abs(s.z - bgr.cam.z) <= BG_REMESH_ZOOM ? s.z : bgr.cam.z;
+        const S = 256 * 2 ** z, o = sc.runs[0].pts[0], key = bgKey(sc), mk = sc.marker ? sc.marker.join() : '';
+        const same = s && s.geo === sc.geo && s.z === z && s.key === key;
+        if (same && s.mk === mk && s.dpr === dpr) return;
+        const toPx = ([x, y]) => ({ x: (x - o[0]) * S, y: (y - o[1]) * S });
+        const at = { o: [o[0] - 0.5, o[1] - 0.5], S };      // 地圖的世界座標：經度 0 度、赤道是原點（x 向東、y 向南），一圈＝1
+        const draw = { mark: sc.marker ? { verts: buildRibbonMesh([], sc.pal, toPx(sc.marker)), ...at } : null, dpr };
+        if (!same) {
+            const t0 = performance.now();
+            // 折線簡化只跟路線和級數有關，換欄時直接沿用（換欄只換顏色）
+            const gk = bgr.geoCache;
+            if (!gk || gk.geo !== sc.geo || gk.z !== z || gk.n !== sc.runs.length) {
+                bgr.geoCache = { geo: sc.geo, z, n: sc.runs.length, pts: sc.runs.map(r => {
+                    const pts = [];
+                    r.pts.forEach((v, i) => {
+                        const p = toPx(v), l = pts[pts.length - 1];
+                        if (l && i < r.pts.length - 1 && Math.abs(p.x - l.x) < RIBBON_MIN_STEP_PX && Math.abs(p.y - l.y) < RIBBON_MIN_STEP_PX) return;
+                        pts.push(p);
+                    });
+                    return simplifyPx(pts, GL_SIMPLIFY_PX);
+                }) };
+            }
+            const v = buildRibbonMesh(sc.runs.map((r, i) => ({ level: r.level, pts: bgr.geoCache.pts[i] })), sc.pal, null, true);
+            bgr.build = [v.length / 8, +(performance.now() - t0).toFixed(1)];
+            const flat = h => h.flatMap(rgb01), pal = sc.pal;
+            draw.mesh = { verts: v, ...at, pal: { F: flat([...pal.fill, RAIN_NA_COLOR]), O: flat([...pal.out, RAIN_NA_OUT]), G: rgb01(pal.fill[2]), GA: [...RIBBON_GLOW_ALPHA, 0] } };
+        }
+        bgr.sent = { geo: sc.geo, key, z, mk, dpr };
+        bgr.port.postMessage({ draw });
+    }
+    const bgKey = sc => JSON.stringify([sc.runs.map(r => [r.level, r.pts.length]), sc.pal]);
+
     function armGlHook() {
         const w = pageWindow();
         const GL = w.WebGLRenderingContext;
         if (!GL || !GL.prototype || glr.armed) return;
         if (!GM_getValue(KEY_GL, true)) { glr.broken = '已在設定關閉'; return; }
         glr.armed = true;
+        if (GM_getValue(KEY_BG, 'always')) {
+            const f = bgLastFail();
+            if (f) { bgr.lastFail = f.why; log('背景執行緒做法上次失敗，先用舊做法：', f.why); }
+            else if (armBgHook(w)) return;
+            else bgr.lastFail = '這個瀏覽器不支援背景執行緒繪圖';
+        }
         // v1.13.0：Google 2026-12 起把地圖搬到背景執行緒畫（canvas.transferControlToOffscreen → Worker 裡的 WebGL），
         // 主執行緒的攔截全部碰不到。Google 會先偵測瀏覽器支不支援，不支援就退回主執行緒畫（實測 2026-12-09：
         // 載入前藏起 transferControlToOffscreen 與 OffscreenCanvas，地圖畫布就回到主執行緒的 WebGL）。
@@ -4634,7 +5030,7 @@ void main(){
      * 先光暈（平頭，免得半透明疊出亮斑）、再本體（頭尾各延伸半個外框寬，補轉角的缺口）、最後標記點。
      * 交界前後 RIBBON_BLEND_PX/2 內切 RIBBON_PIECE_PX 小段內插顏色，規則同 SVG 版 ribbonLayers()。
      */
-    function buildRibbonMesh(runs, pal, marker) {
+    function buildRibbonMesh(runs, pal, marker, segsOnly = false) {
         const pts = [], lv = [], bounds = [];
         let s = 0;
         runs.forEach((r, ri) => {
@@ -4715,6 +5111,14 @@ void main(){
             }
         };
         const good = strips.filter(st => st.length >= 2);
+        if (segsOnly) {       // 背景執行緒用：每段一個四邊形，帶兩端的位置與級數（4＝無資料），加粗在 shader 裡做
+            const o = [];
+            for (const st of good) for (let j = 1; j < st.length; j++) {
+                const p = st[j - 1], q = st[j], e = [p.x, p.y, q.x, q.y, p.val == null ? RT_LV_NA : p.val, q.val == null ? RT_LV_NA : q.val];
+                for (const [a, b] of [[0, -1], [0, 1], [1, -1], [1, -1], [0, 1], [1, 1]]) o.push(a, b, ...e);
+            }
+            return new Float32Array(o);
+        }
         // 光暈寬（離中心 19 px），急轉彎時斜接延伸會變成往外戳的尖刺（使用者實機：轉角像蜈蚣腳），
         // 所以光暈的延伸上限壓到 1.15 倍；本體窄，維持 2 倍才不會在轉角變細
         const nms = good.map(st => normals(st, 2));
@@ -4799,6 +5203,7 @@ void main(){
     async function quietBeforeMove() {
         const tok = rt.flight = ++rt.flightSeq;
         markMapMoving();
+        if (bgr.ready) return tok;      // 粗色帶貼在地圖上一起動，不用先收掉
         if (!glLive()) { noteMapActivity(false); return tok; }   // SVG 色帶不會跟著地圖動：先淡出，飛完再畫
         const f0 = glr.frame;
         glRequestRedraw(true);
@@ -4807,6 +5212,7 @@ void main(){
     }
 
     function glRequestRedraw(force = false) {
+        if (bgr.on && !bgr.why) { bgPush(); return; }
         // 同一幀只請一次；Google 最近才自己畫過（地圖在動）就晚點再看——它下一幀通常自然會畫新內容。
         // 在 Google 自己的幀之外多叫它畫，會讓它的縮放動畫走太快、定位跑掉（v1.6.0 實機）。
         if (force) glr.redrawForce = true;
@@ -4855,6 +5261,7 @@ void main(){
 
     /** 地圖真正的縮放級數（從 Google 這一幀的相機算）；拿不到回 null */
     function glZoom() {
+        if (bgr.ready) return bgr.cam.z;
         const c = glr.cam, cv = findMapCanvas();
         if (!c || !cv || !cv.clientWidth) return null;
         const k = c.M[15] / (cv.clientWidth / 2) / c.M[0];
@@ -4873,7 +5280,8 @@ void main(){
         if (z === null) return true;
         if (Math.abs(zoom - z) > URL_ZOOM_TOL) return false;
         const p = projectToPixel(lat, lon, 0), f = Math.pow(2, z);
-        return Math.hypot(p.x - glr.cam.cx * 256, p.y - glr.cam.cy * 256) * f <= URL_CENTER_TOL_PX;
+        const [cx, cy] = bgr.ready ? [bgr.cam.x, bgr.cam.y] : [glr.cam.cx, glr.cam.cy];
+        return Math.hypot(p.x - cx * 256, p.y - cy * 256) * f <= URL_CENTER_TOL_PX;
     }
     const FLIGHT_DRAWN_WAIT_MS = 3000; // Google 說飛完之後，最多等這麼久讓它畫出來
     const URL_ZOOM_TOL = 0.05;         // 網址的級數只寫到小數兩位

@@ -47,7 +47,7 @@
    cv.addEventListener('keydown', e => { if (e.key !== '+' && e.key !== '-') return; __map.wheels++; __map.zoom += e.key === '+' ? 1 : -1; later(); });
  };
  // GM 替身
- window.__gm={};
+ window.__gm={bgRibbon:false};
  window.GM_getValue=(k,d)=> k in __gm ? __gm[k] : d;
  window.GM_setValue=(k,v)=>{__gm[k]=v;};
  window.GM_registerMenuCommand=()=>{}; window.GM_setClipboard=()=>{};

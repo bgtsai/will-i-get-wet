@@ -22,7 +22,7 @@ fixture = (HERE / 'fixture.js').read_text(encoding='utf-8')
 PAGE = r"""<!doctype html><html><body style="margin:0">
 <canvas class="H1VXrf" id="cv" width="400" height="300" style="width:400px;height:300px;display:block"></canvas>
 <script>
-window.__gm={}; window.GM_getValue=(k,d)=> k in __gm ? __gm[k] : d; window.GM_setValue=(k,v)=>{__gm[k]=v;};
+window.__gm={bgRibbon:false}; window.GM_getValue=(k,d)=> k in __gm ? __gm[k] : d; window.GM_setValue=(k,v)=>{__gm[k]=v;};
 window.GM_registerMenuCommand=()=>{}; window.GM_setClipboard=()=>{}; window.GM_xmlhttpRequest=()=>{}; window.GM_getResourceText=()=>'{}';
 window.unsafeWindow=window;
 // getAttachedShaders 的順序瀏覽器自己決定（Firefox 155 片段在前）：--reverse 讓它反過來，換色要照樣生效（v1.17.2）
@@ -96,7 +96,7 @@ def run(engine, pw):
     if not pg.evaluate("!!document.createElement('canvas').getContext('webgl')"):
         # 無頭 Firefox 在這個環境沒有 WebGL：只確認腳本照常載入、不會誤判成 WebGL 模式
         pg.set_content('<html><body></body></html>')
-        pg.evaluate("() => { window.__gm={}; window.GM_getValue=(k,d)=>d; window.GM_setValue=()=>{}; window.GM_registerMenuCommand=()=>{}; window.GM_setClipboard=()=>{}; window.GM_xmlhttpRequest=()=>{}; window.GM_getResourceText=()=>'{}'; window.unsafeWindow=window; }")
+        pg.evaluate("() => { window.__gm={bgRibbon:false}; window.GM_getValue=(k,d)=>d; window.GM_setValue=()=>{}; window.GM_registerMenuCommand=()=>{}; window.GM_setClipboard=()=>{}; window.GM_xmlhttpRequest=()=>{}; window.GM_getResourceText=()=>'{}'; window.unsafeWindow=window; }")
         pg.add_script_tag(content=fixture); pg.add_script_tag(content=src)
         check('（沒有 WebGL）腳本照常載入、不進 WebGL 模式', pg.evaluate("!window.__rr.glLive()") and not errs, errs)
         b.close(); return
