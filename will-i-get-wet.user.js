@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.16.2
+// @version      1.16.3
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -4755,12 +4755,19 @@ void main(){
 
     /** 網址的位置與級數跟地圖真正的一不一樣（拿不到相機時只能相信網址） */
     function urlMatchesMap() {
-        const z = glZoom(), vp = readViewport();
+        const vp = readViewport();
+        return glZoom() === null || (!!vp && drawnAt(vp.lat, vp.lon, vp.zoom));
+    }
+
+    /** 地圖最近畫出來的那一幀，是不是就在這個位置與級數（拿不到相機時當作是） */
+    function drawnAt(lat, lon, zoom) {
+        const z = glZoom();
         if (z === null) return true;
-        if (!vp || Math.abs(vp.zoom - z) > URL_ZOOM_TOL) return false;
-        const p = projectToPixel(vp.lat, vp.lon, 0), f = Math.pow(2, z);
+        if (Math.abs(zoom - z) > URL_ZOOM_TOL) return false;
+        const p = projectToPixel(lat, lon, 0), f = Math.pow(2, z);
         return Math.hypot(p.x - glr.cam.cx * 256, p.y - glr.cam.cy * 256) * f <= URL_CENTER_TOL_PX;
     }
+    const FLIGHT_DRAWN_WAIT_MS = 3000; // Google 說飛完之後，最多等這麼久讓它畫出來
     const URL_ZOOM_TOL = 0.05;         // 網址的級數只寫到小數兩位
     const URL_CENTER_TOL_PX = 8;
     const GL_REDRAW_TRIES = 12;        // 請 Google 重畫沒有回應時最多再請幾次（每次間隔 GL_REDRAW_WAIT_MS）
@@ -5335,6 +5342,8 @@ void main(){
                 v.moveTo(target, null, { H: 0 }, flow, () => { clearTimeout(timer); resolve(true); });
             });
             if (!done) return false;
+            // Google 說飛完了，畫面不一定畫到了：同級跳轉時它馬上回報，新畫面實測晚約 0.7 秒才出來
+            for (let t = 0; t < FLIGHT_DRAWN_WAIT_MS && rt.flight === tok && !drawnAt(lat, lon, zoom); t += 16) await wait(16);
             endFlight(tok);     // 已經飛到了；下面只是等網址更新
             lastSettled = await waitViewportSettled(keyBefore);
             writeDiag({ step: 'native-fly', target: [+lat.toFixed(5), +lon.toFixed(5), +zoom.toFixed(2)] });
