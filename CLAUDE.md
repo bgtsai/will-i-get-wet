@@ -4,6 +4,7 @@
 
 ## 目前狀態
 - main：v1.15.0，只改名、換網址，功能等於 RouteRain v1.14.3。還沒給使用者裝。
+- 新排程（cwa_fetch.yml）2026-12-17 手動跑過：22/22 縣市成功，授權碼正常；自動排程還沒看到第一次觸發。
 - 使用者電腦上裝的還是舊的「Route Rain — 路線降雨預報」v1.14.3（browser-tools），資料也還讀舊 repo，所以舊排程先不能停。
 - 機制：Google 地圖在主執行緒用 WebGL 畫（document-start 刪 OffscreenCanvas／transferControlToOffscreen），改寫它的線條 shader 換路線色；認路線看樣式貼圖的本體色（深藍紫、亮度 < 45、a ≥ 128）。細節見 docs/開發紀錄.md 與知識庫 12 號第 ⑥ 節。
 
@@ -15,6 +16,11 @@
    - **急轉彎不能有毛刺**：粗色帶改用 Google 自己的線段加粗（v1.9 的 routeGlow 還在、沒呼叫），外觀照舊：光暈＋掃描線。
 3. 給使用者外殼安裝連結（裝一次，並關掉舊的 Route Rain），在他的 Chrome 上實測：民生西路→石門洞繞圈機車路線。
 4. `dev.js finish` → 給正式版連結 → 使用者確認後：停掉並刪除 browser-tools 的 route_rain_cwa_fetch.yml 與 route-rain/，README 與 CLAUDE.md 改成指向這裡；提醒他刪舊腳本、換 RSS 訂閱網址（cwa_status.xml）。
+
+## 交接（2026-12-17）
+- 第 1 步「搬家、改名」做完了，從上面「下一步」的 1 開始。用量：舊串開場約 25.5 萬、交接時約 50 萬（估）。
+- 使用者要裝的只有兩次：外殼一次、正式版一次。舊版（Route Rain）沒有讓位程式，裝外殼時要請他關掉舊的。
+- 這是公開 repo：使用者給的路線網址含住家座標，不要放進來；測試用 tests/lab/url.txt（起終點已換成台北車站）。舊 repo 的 docs 與測試資料裡還有，清舊檔時一起刪（git 歷史仍會留著，怎麼處理先問他）。
 
 ## 使用者定案
 - 粗色帶只在滑鼠在面板上、地圖沒在動時畫；其他時候只把 Google 的路線換色。
