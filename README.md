@@ -23,21 +23,21 @@
 | 檔案 | 用途 |
 |---|---|
 | `will-i-get-wet.user.js` | Tampermonkey 使用者腳本本體，安裝進瀏覽器的就是這支 |
-| `cwa_cache.json` | 全台 22 縣市 368 個鄉鎮的降雨預報快取，由下方的 GitHub Actions 自動維護，排程每小時一次（GitHub 的排程常延誤，實際約一天 2～3 次） |
+| `cwa_cache.json` | 全台 22 縣市 368 個鄉鎮的降雨預報快取，由下方的 GitHub Actions 自動維護，每小時更新一次 |
 | `cwa_status.xml` | 上述快取更新流程的執行狀態 RSS，供監控用（見下方訂閱網址） |
 | `tw_town_boundaries_moi1140318.json` | 台灣鄉鎮界線資料，供腳本判斷路線經過哪個鄉鎮用，跟氣象快取是各自獨立的資料 |
 | `tests/` | 介面的無頭瀏覽器測試：`python3 tests/test_panel.py will-i-get-wet.user.js`（底部面板）、`python3 tests/test_ribbon.py will-i-get-wet.user.js`（地圖色帶、移進可見區；`harness.html` 內建一個只從網址讀視野的假地圖）、`python3 tests/test_modes.py will-i-get-wet.user.js`（自動隱藏、暫停膠囊、讓位、點地點自動收合）。Chromium＋Firefox |
-| `scripts/fetch_cwa.sh` | 產生 `cwa_cache.json` 與 `cwa_status.xml` 的抓取腳本，由 GitHub Actions 排程執行 |
+| `scripts/fetch_cwa.sh` | 產生 `cwa_cache.json` 與 `cwa_status.xml` 的抓取腳本，由 GitHub Actions 執行 |
 
 ## 氣象快取怎麼運作
 
-排程定義在 `.github/workflows/cwa_fetch.yml`，每小時整點 30 分（UTC `30 * * * *`）觸發；GitHub 的排程不保證準時，2026-12 實際約一天 2～3 次：
+流程在 `.github/workflows/cwa_fetch.yml`，由外部的 Google Apps Script 觸發器每小時 30 分啟動（最多約晚 10 分鐘）；不用 GitHub 自己的排程，因為它常整段不跑：
 
 1. 循序打中央氣象署 22 縣市 API，取得未來 96 小時降雨機率與天氣現象
 2. 精簡成 `縣市/鄉鎮` 為 key 的格式（見下方資料格式），跟現有快取合併（單次抓取失敗的鄉鎮會沿用上次成功的資料）
 3. 寫回 `cwa_cache.json`、`cwa_status.xml`，`git commit` 推回本 repo
 
-也可以在 GitHub 網頁的 Actions 分頁手動觸發（`workflow_dispatch`），不用等排程。
+也可以在 GitHub 網頁的 Actions 分頁手動觸發（`workflow_dispatch`），不用等下一次觸發。
 
 ## 監控：訂閱執行狀態 RSS
 

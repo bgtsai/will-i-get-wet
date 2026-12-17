@@ -1,9 +1,8 @@
 name: CWA Fetch
 
 on:
-  schedule:
-    # 每小時整點 30 分觸發，若調整這裡，下面 env.INTERVAL_MINUTES 也要跟著改
-    - cron: '30 * * * *'
+  # 由 Dispatcher V3（watchingeye2K/RSS_workflows 的 dispatcher/，Google Apps Script）每小時 30 分觸發。
+  # 這裡不要加回 schedule：GitHub 的排程常整段不跑，兩邊都留又會重複觸發。時間改在 dispatcher/targets/will_i_get_wet.json
   workflow_dispatch: {}
 
 permissions:
@@ -13,9 +12,6 @@ concurrency:
   group: cwa-fetch
   cancel-in-progress: false
 
-env:
-  INTERVAL_MINUTES: 60   # 對應上面 cron 的觸發間隔（分鐘），兩者需人工保持一致
-
 jobs:
   fetch:
     runs-on: ubuntu-latest
@@ -23,42 +19,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check trigger interval
-        id: check
-        run: |
-          python3 - <<'PY'
-          import json, os
-          from datetime import datetime, timezone
-
-          path = ".log/trigger_log.json"
-          try:
-              with open(path, "r", encoding="utf-8") as f:
-                  log = json.load(f)
-          except FileNotFoundError:
-              log = []
-
-          interval_minutes = int(os.environ["INTERVAL_MINUTES"])
-          buffer_minutes = 5
-          should_run = True
-
-          if log:
-              last = log[-1]["created_at_tw"]
-              last_dt = datetime.strptime(last, "%Y-%m-%dT%H:%M:%S%z")
-              now = datetime.now(timezone.utc)
-              elapsed_minutes = (now - last_dt).total_seconds() / 60
-              threshold = interval_minutes - buffer_minutes
-              should_run = elapsed_minutes >= threshold
-              print(f"上次觸發：{last}，距今 {elapsed_minutes:.1f} 分鐘，門檻 {threshold} 分鐘，should_run={should_run}")
-          else:
-              print("trigger_log.json 為空，視為第一次執行，should_run=True")
-
-          gh_output = os.environ["GITHUB_OUTPUT"]
-          with open(gh_output, "a", encoding="utf-8") as f:
-              f.write(f"should_run={'true' if should_run else 'false'}\n")
-          PY
-
       - name: Record trigger time
-        if: steps.check.outputs.should_run == 'true'
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: |
@@ -132,13 +93,11 @@ jobs:
           done
 
       - name: Fetch CWA data and build RSS
-        if: steps.check.outputs.should_run == 'true'
         env:
           CWA_API_TOKEN: ${{ secrets.CWA_API_TOKEN }}
         run: bash scripts/fetch_cwa.sh
 
       - name: Commit and push
-        if: steps.check.outputs.should_run == 'true'
         run: |
           git config user.name "will-i-get-wet-bot"
           git config user.email "actions@github.com"
