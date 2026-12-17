@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.17.0
+// @version      1.17.1
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -3276,7 +3276,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     const GL_STALE_MS = 1000;          // 這麼久沒有一幀成功注入，就當作 WebGL 模式失效
     const GL_REDRAW_WAIT_MS = 150;     // 要求 Google 重畫後等這麼久，沒有新的一幀就先用 SVG 頂著
 
-    const glr = { attrs: new WeakMap(), u4: new WeakMap(),
+    const glr = { attrs: new WeakMap(), kLoc: new WeakSet(), kOf: new WeakMap(),
         armed: false, broken: '',       // broken：出錯原因（有值就不再注入）
         sig: new WeakMap(),             // program → 'vs長度/fs長度'
         cam: null, pend: null,          // 最近一幀的相機參數
@@ -3473,12 +3473,14 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         curSig: '', glowDone: false, colorOk: true, routeDraws: 0, broken: '', glowBroken: '', emph: false, everOk: false, hover: false, moving: false, moveTimer: 0, lateTries: 0, flight: 0, flightSeq: 0, lastCam: null,
         subs: new Map(),                // 上傳的 offset → { bytes, ver }
         slices: new Map(),              // 繪製的 offset → 找到的那一段（快取）
-        cls: new Map(),                 // offset → { ver, geo, k, mask }（mask：每段線段是不是我們的路線，null＝整批都不是）
+        cls: new Map(),                 // 「版本:offset:段數」→ { geo, sv, k, groups, mask }（mask：每段線段是不是我們的路線，null＝整批都不是）
         ver: 0, bufs: new Map(), locs: new WeakMap(), lastIdx: 0,
         batches: new Map(),             // 最近看到的導航路線批次 offset → { n, k, frame }（下一幀先畫它們的光暈）
         frameNo: 0,
         why: {},                        // 診斷：次數（頁面上 window.__rrRoute 讀得到）
         style: null,                    // Google 的兩張樣式貼圖（讀出來的像素，見 routeStyle）
+        selOf: new Map(),               // 「本體/外框」→ 是不是選中路線的顏色
+        pairRaw: new Map(),             // 樣式代號 → 上次看到的本體、外框位元組（recheckPairs 用）
         pairs: new Map(),               // 樣式代號（貼圖、w.xy）→ 「本體色/外框色」
         colorHits: 0,                   // 本體色對上選中路線顏色的次數
         colorMiss: 0,                   // 顏色沒對上、幾何卻像路線的組數（只在 colorHits 為 0 時累積）
@@ -3551,21 +3553,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 type !== this.UNSIGNED_BYTE || !(px instanceof Uint8Array) || px.length < w * h * 4 ||
                 x < 0 || y < 0 || x + w > W || y + h > H || this.__rrFlipY) { st.dirty = true; return; }
             for (let r = 0; r < h; r++) dst.set(px.subarray(r * w * 4, (r + 1) * w * 4), ((y + r) * W + x) * 4);
-            // 只有已經查過的樣式真的變了才每批重判（Google 縮放時常補新樣式，舊的大多不動；每次都重判會比整張重讀還慢）
-            let changed = false;
-            for (const [key, pOld] of rt.pairs) {
-                const kx = key >>> 16, ky = key & 65535;
-                // 先用座標篩掉沒被這次改到的樣式，只有可能變的才重組顏色字串（每秒上百次，逐一重算太慢）
-                if (isG) { if (kx < x || kx >= x + w || ky < y || ky >= y + h) continue; }
-                else {
-                    if (kx >= st.gw || ky >= st.gh) continue;
-                    const i = (ky * st.gw + kx) * 4, ppx = st.G[i + 1] + st.G[i + 2] * 256, r7 = 18 * st.G[i + 3] + 7;
-                    if (ppx < x || ppx >= x + w || ((r7 < y || r7 >= y + h) && (r7 + 3 < y || r7 + 3 >= y + h))) continue;
-                }
-                const pNew = stylePairAt(st, kx, ky);
-                if (pNew !== pOld) { rt.pairs.set(key, pNew); changed = true; }
-            }
-            if (changed) rt.styleVer++;
+            st.touched = true;      // 查過的樣式有沒有變，等下一次要畫線時一次查完（recheckPairs）：縮放時每秒上千次上傳，逐次查太慢
         };
         P.texImage2D = function () { texTouched.call(this); return o.texImage2D.apply(this, arguments); };
         P.texSubImage2D = function () {
@@ -3677,7 +3665,13 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         wrapThis('disable', (g, a) => { (g.__rrOn || (g.__rrOn = {}))[a[0]] = false; });
         wrapThis('activeTexture', (g, a) => { g.__rrAct = a[0]; });
         wrapThis('bindTexture', (g, a) => { if (a[0] === g.TEXTURE_2D) (g.__rrTex || (g.__rrTex = {}))[g.__rrAct === undefined ? g.TEXTURE0 : g.__rrAct] = a[1]; });
-        wrapThis('uniform4fv', (g, a) => { if (a[0]) glr.u4.set(a[0], Float32Array.from(a[1])); });
+        // 線條程式的 k（這一批線段的位置與比例）依「程式」記下來：問 GPU（getUniform）要等它把手上的工作做完，縮放時一次十幾毫秒。
+        // 位置物件每次 getUniformLocation 都是新的，不能拿 Google 的和我們的互查（v1.17.0 以前一直查不到）→ 只記「哪些位置叫 k」
+        const oLoc = P.getUniformLocation;
+        P.getUniformLocation = function (p, name) { const l = oLoc.apply(this, arguments); if (l && name === 'k') glr.kLoc.add(l); return l; };
+        const noteK = (g, l, v) => { if (l && glr.kLoc.has(l) && g.__rrProg) glr.kOf.set(g.__rrProg, v); };
+        wrapThis('uniform4fv', (g, a) => noteK(g, a[0], Array.from(a[1]).slice(0, 4)));
+        wrapThis('uniform4f', (g, a) => noteK(g, a[0], [a[1], a[2], a[3], a[4]]));
         // 模板狀態自己記（光暈借一個位元，畫完要還原；getParameter 問 GPU 每次約 120 µs）
         const st = rt.stencil;
         const track = (n, f) => { const fn = P[n]; P[n] = function () { f.apply(null, arguments); return fn.apply(this, arguments); }; };
@@ -3766,6 +3760,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         rt.progFrame = rt.frameNo;
         let T = performance.now();
         const lap = k => { pf('rd.' + k, T); T = performance.now(); };
+        if (rt.style && rt.style.touched) { recheckPairs(rt.style); lap('recheck'); }
         const prog = gl.__rrProg !== undefined ? gl.__rrProg : gl.getParameter(gl.CURRENT_PROGRAM);
         const L = routeLocs(gl, prog);
         if (L.v < 0 || L.l < 0 || !L.on) { rt.count('noLoc'); return 'fail'; }
@@ -3778,14 +3773,25 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const sc = glr.scene, geo = routeGeo(sc);
         lap('geo');
         // 這批是不是我們的路線：只看形狀（同一條路線換欄不用重判）；每批資料（offset＋版本）只判一次
-        let c = rt.cls.get(off);
-        if (!c || c.ver !== sub.ver || c.geo !== geo || c.sv !== rt.styleVer) {
-            const k = (c && c.ver === sub.ver) ? c.k : Array.from(gl.getUniform(prog, L.k));
-            const info = {};
+        // 分組（拆線段）只跟資料有關，一批只做一次；樣式貼圖變了只重查每組的顏色（v1.17.1）。
+        // 縮放時 Google 每一幀都在改樣式，以前整批重拆：長路線縮放 10 秒裡占 5.5 秒、掉到 9 幀（2026-12-17 使用者 Chrome 量）。
+        // 鍵要含版本與段數：不同緩衝的 offset 會重複，只用 offset 會互相蓋掉、每幀重算
+        const ck = sub.ver + ':' + off + ':' + n;
+        let c = rt.cls.get(ck);
+        if (!c || c.geo !== geo || c.sv !== rt.styleVer) {
+            if (!c) {
+                if (rt.cls.size > RT_CLS_MAX) rt.cls.clear();
+                rt.cls.set(ck, c = { k: curK(gl, prog, L), groups: segGroups(sub.bytes, n), mask: null });
+                lap('group');
+            }
+            const info = c.geo ? null : {};       // 細節只記第一次：重查時每批都組字串太慢
             const style = routeStyle(gl, prog, L);
-            c = { ver: sub.ver, geo, k, mask: routeMask(sub.bytes, n, k, geo, info, style), sv: rt.styleVer };
-            rtDiag({ off, n, route: !!c.mask, ...info });
-            rt.cls.set(off, c);
+            const mask = routeMask(sub.bytes, n, c.k, geo, info, style, c.groups);
+            // 結果一樣就沿用舊的那份：後面用它是不是同一份判斷要不要重對路線
+            const same = sameMask(mask, c.mask);
+            if (!same) c.mask = mask;
+            c.geo = geo; c.sv = rt.styleVer;
+            if (info || !same) rtDiag({ off, n, route: !!c.mask, ...info });
             lap('classify');
         }
         if (!c.mask) { rt.count('notRoute'); lap('skip'); return 'skip'; }
@@ -3817,6 +3823,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
 
     // 自己記的狀態（v1.13.1）：記不到才問 GPU
     const isOn = (gl, cap) => (gl.__rrOn && cap in gl.__rrOn) ? gl.__rrOn[cap] : gl.isEnabled(cap);
+    const curK = (gl, prog, L) => glr.kOf.get(prog) || Array.from(gl.getUniform(prog, L.k));
     const curAB = gl => gl.__rrAb !== undefined ? gl.__rrAb : gl.getParameter(gl.ARRAY_BUFFER_BINDING);
     const curVao = (gl, vx) => gl.__rrVao !== undefined ? gl.__rrVao : gl.getParameter(vx.VERTEX_ARRAY_BINDING_OES);
     const curAct = gl => gl.__rrAct !== undefined ? gl.__rrAct : gl.getParameter(gl.ACTIVE_TEXTURE);
@@ -3868,7 +3875,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const glow = pass === RT_PASS_GLOW, thick = pass >= RT_PASS_GLOW;
         const savedIdx = rt.lastIdx;
         const sc = glr.scene, geo = routeGeo(sc);
-        const kNow = glr.u4.get(L.k) || gl.getUniform(prog, L.k);
+        const kNow = curK(gl, prog, L);
         const savedAB = curAB(gl);
         const S = rt.stencil, sOn = isOn(gl, gl.STENCIL_TEST), bOn = isOn(gl, gl.BLEND);
         const bs = glr.bs || [gl.ONE, gl.ZERO, gl.ONE, gl.ZERO], be = glr.be || [gl.FUNC_ADD, gl.FUNC_ADD];
@@ -4111,7 +4118,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 if (!G || !E) return null;
                 return (rt.style = { tg, te, G, E, gw, gh, ew, eh, dirty: false });
             };
-            if (!st || st.tg !== tg || st.te !== te || st.dirty) { st = load(); rt.pairs.clear(); rt.styleVer++; if (!st) return null; }
+            if (!st || st.tg !== tg || st.te !== te || st.dirty) { st = load(); rt.pairs.clear(); rt.pairRaw.clear(); rt.styleVer++; if (!st) return null; }
             return {
                 pairOf(x, y) {
                     const key = x * 65536 + y;
@@ -4121,13 +4128,31 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                     rt.pairs.set(key, p);
                     return p;
                 },
-                isRoute(pair) { const y = isSelFill(pair); if (y) rt.colorHits++; return y; },
+                isRoute(pair) { let y = rt.selOf.get(pair); if (y === undefined) rt.selOf.set(pair, y = isSelFill(pair)); if (y) rt.colorHits++; return y; },
                 // 顏色從沒對上、幾何卻一直像路線：Google 換了配色 → 退回幾何判斷
                 known() { return rt.colorHits > 0; },
                 fallback() { return !rt.colorHits && rt.colorMiss >= RT_COLOR_MISS_MAX; },
                 miss() { if (!rt.colorHits && ++rt.colorMiss === RT_COLOR_MISS_MAX) rt.styleVer++; },
             };
         } catch (e) { rt.count('styleErr'); return null; }
+    }
+
+    /** 樣式貼圖改過之後：查過的樣式裡有任何一個真的變了，才讓每批重判（Google 縮放時常補新樣式，舊的大多不動） */
+    function recheckPairs(st) {
+        st.touched = false;
+        const G = st.G, E = st.E;
+        let changed = false;
+        for (const [key, pOld] of rt.pairs) {
+            // 先比原始位元組（本體、外框各 4 個），不同才重組顏色字串
+            const i = ((key & 65535) * st.gw + (key >>> 16)) * 4, px = G[i + 1] + G[i + 2] * 256, j = ((18 * G[i + 3] + 7) * st.ew + px) * 4, j2 = j + 12 * st.ew;
+            const a = (E[j] | E[j + 1] << 8 | E[j + 2] << 16 | E[j + 3] << 24), b = (E[j2] | E[j2 + 1] << 8 | E[j2 + 2] << 16 | E[j2 + 3] << 24);
+            const raw = rt.pairRaw.get(key);
+            if (raw && raw[0] === a && raw[1] === b && raw[2] === px) continue;
+            rt.pairRaw.set(key, [a, b, px]);
+            const pNew = stylePairAt(st, key >>> 16, key & 65535);
+            if (pNew !== pOld) { rt.pairs.set(key, pNew); changed = true; }
+        }
+        if (changed) rt.styleVer++;
     }
 
     /** 把一張貼圖整張讀出來（掛到暫時的 framebuffer 上 readPixels；畫面的 framebuffer 綁定會還原） */
@@ -4185,6 +4210,44 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         return false;
     }
 
+    const RT_CLS_MAX = 3000;          // 記這麼多批的分組就整個清掉重來
+
+    /** 把一批線段依樣式（w.xy）分組，順便數每組的斷點（純函式，只跟資料有關） */
+    function segGroups(bytes, n) {
+        // 一筆 20 bytes＝10 個 int16；直接用 16 位元的檢視讀，比 DataView 快（位址沒對齊才複製一份）
+        const al = bytes.byteOffset % 2 === 0;
+        const src = al ? bytes : bytes.slice(0, n * 20);
+        const D = new Int16Array(src.buffer, src.byteOffset, n * 10);
+        const groups = new Map(), ids = new Uint16Array(n);
+        let lastKey = -1, g = null;
+        for (let i = 0, o = 0; i < n; i++, o += 10) {
+            const key = (D[o + 4] & 65535) * 65536 + (D[o + 5] & 65535);
+            if (key !== lastKey) {
+                lastKey = key;
+                g = groups.get(key);
+                if (!g) groups.set(key, g = { id: groups.size, n: 0, breaks: 0, ex: 0, ey: 0, ids, list: null });
+            }
+            const sx = D[o], sy = D[o + 1], dx = sx - g.ex, dy = sy - g.ey;
+            if (g.n && (dx > 1 || dx < -1 || dy > 1 || dy < -1)) g.breaks++;
+            g.ex = D[o + 2]; g.ey = D[o + 3];
+            g.n++; ids[i] = g.id;
+        }
+        return groups;
+    }
+
+    /** 這一組有哪幾段：街道組用不到，要用時才列 */
+    function segsOf(g) {
+        if (!g.list) { g.list = []; for (let i = 0; i < g.ids.length; i++) if (g.ids[i] === g.id) g.list.push(i); }
+        return g.list;
+    }
+
+    /** 兩份「哪些線段是路線」內容一樣嗎 */
+    function sameMask(a, b) {
+        if (!a || !b || a.length !== b.length) return a === b;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+    }
+
     /**
      * 這批線段裡哪些是我們的路線（純函式）。回傳每段一個 0／1 的 Uint8Array；一段都不是回 null。
      * 不能整批判斷（v1.8.0～1.9.4 的做法），實機量到兩種錯（v1.9.4，自行車短路線）：
@@ -4198,35 +4261,26 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
      *    17 級時路線旁的短街、建築輪廓、路線底下那條路本身（各自斷點少）還是被塗色（實機量：圖磚批 35 批全部有 >3 斷點的組，路線批全部 ≤1）。
      *  - 再每組判斷：均勻抽 RT_SAMPLES 段，「沿著」路線（nearRoute：夠近且方向相近）的比例 ≥ RT_NEAR_SHARE 才是選中路線。
      */
-    function routeMask(bytes, n, k, geo, info, style) {
+    function routeMask(bytes, n, k, geo, info, style, groups = segGroups(bytes, n)) {
         if (geo.pts.length < 2 || n < 1) return null;
         const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        const groups = new Map();
-        for (let i = 0; i < n; i++) {
-            const b = i * 20, key = dv.getUint16(b + 8, true) * 65536 + dv.getUint16(b + 10, true);
-            let g = groups.get(key);
-            if (!g) groups.set(key, g = { segs: [], breaks: 0, ex: 0, ey: 0 });
-            const sx = dv.getInt16(b, true), sy = dv.getInt16(b + 2, true);
-            if (g.segs.length && (Math.abs(sx - g.ex) > 1 || Math.abs(sy - g.ey) > 1)) g.breaks++;
-            g.ex = dv.getInt16(b + 4, true); g.ey = dv.getInt16(b + 6, true);
-            g.segs.push(i);
-        }
         const pairOf = key => (style ? style.pairOf(key >>> 16, key & 65535) : null);
-        if (info) info.groups = [...groups.entries()].map(([key, g]) => [(key >>> 16) + ',' + (key & 65535), g.segs.length, g.breaks, pairOf(key)]);
+        if (info) info.groups = [...groups.entries()].map(([key, g]) => [(key >>> 16) + ',' + (key & 65535), g.n, g.breaks, pairOf(key)]);
         const tile = [...groups.values()].some(g => g.breaks > RT_MAX_BREAKS);
         let mask = null;
-        const take = g => { if (!mask) mask = new Uint8Array(n); for (const i of g.segs) mask[i] = 1; };
+        const take = g => { if (!mask) mask = new Uint8Array(n); for (const i of segsOf(g)) mask[i] = 1; };
         for (const [key, g] of groups) {
             // 讀得到顏色就只看顏色：選中路線的本體色不管在哪一批、形狀怎樣都算——跟使用者看的是同一個東西
             const pair = pairOf(key);
+            g.colorOnly = false;       // 分組會沿用（v1.17.1），上次判斷留下的記號要清掉
             if (pair && style.isRoute(pair)) { take(g); continue; }
             if (pair && !style.fallback()) { if (tile || style.known()) continue; g.colorOnly = true; }
             if (tile) continue;
             g.pair = pair;
-            const m = Math.min(g.segs.length, RT_SAMPLES);
+            const segs = segsOf(g), m = Math.min(segs.length, RT_SAMPLES);
             let hit = 0;
             for (let s = 0; s < m; s++) {
-                const i = g.segs[Math.floor((s + 0.5) * g.segs.length / m)], b = i * 20;
+                const i = segs[Math.floor((s + 0.5) * segs.length / m)], b = i * 20;
                 const [x, y] = segMid(dv, i, k);
                 if (nearRoute(geo, x, y, dv.getInt16(b + 4, true) - dv.getInt16(b, true), dv.getInt16(b + 6, true) - dv.getInt16(b + 2, true))) hit++;
             }
