@@ -85,6 +85,21 @@ return ss.call(this,s,t)}}`;
         }
         out.drawn = d0 === null ? null : await drawn() - d0; out.url1 = location.href.split('/@')[1].slice(0, 30); return out;
     };
+    // 路線一直在畫面裡的連續縮放：游標停在 11 級時路線經過的位置，放大 1 秒、縮小 1 秒輪流。要在剛載好、還沒拖過時量。
+    window.rrRoute = async (sec = 10) => {
+        const cv = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+        const now = () => performance.now() + performance.timeOrigin, x = Math.round(innerWidth * .537), y = Math.round(innerHeight * .257), take = window.__rrTake || (async () => ({ F: [] }));
+        const out = { mode: window.__rrMode, url0: location.href.split('/@')[1].slice(0, 30) }; await take(); const d0 = await drawn();
+        const a = now(), R = []; let last = 0;
+        await new Promise(d => { const f = () => { const n = now(), t = (n - a) / 1000; R.push(n); if (t > sec) return d();
+            if (t - last > .05) { last = t; cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: x, clientY: y, deltaY: Math.floor(t) % 2 ? 40 : -40 })); }
+            requestAnimationFrame(f); }; requestAnimationFrame(f); });
+        const b = now(), r = await take(); out.zoom = { map: stat(r.F, a, b), raf: stat(R, a, b) };
+        out.drawn = d0 === null ? null : await drawn() - d0; await sleep(1500); out.url1 = location.href.split('/@')[1].slice(0, 30); return out;
+    };
+    // 一次量完：路線縮放、拖曳與縮放、往新地方拖。結果放 window.__res
+    window.rrAll = () => { window.__res = null; (async () => { const o = await rrOpen2(), r = [o]; r.push(await rrRoute()); r.push(await rrRun()); r.push(await rrFresh(8)); window.__res = r; })().catch(e => { window.__res = 'ERR ' + e; }); };
+    const rrOpen2 = async () => { if (window.__rrMode === 'raw') { await sleep(12000); return 'raw'; } const o = await rrOpen(); await sleep(6000); return { panel: o.panel, scene: o.bg && o.bg.scene, broken: o.bg && o.bg.broken }; };
     // 一直往沒看過的地方拖（每一下都要載入新圖磚），再一路縮小放大。沒有攔到繪製時（正式版已載入）只看 raf。
     window.rrFresh = async (sec = 10) => {
         const cv = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
