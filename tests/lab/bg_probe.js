@@ -70,4 +70,22 @@ return ss.call(this,s,t)}}`;
         }
         out.url1 = location.href.split('/@')[1].slice(0, 30); return out;
     };
+    // 一直往沒看過的地方拖（每一下都要載入新圖磚），再一路縮小放大。沒有攔到繪製時（正式版已載入）只看 raf。
+    window.rrFresh = async (sec = 10) => {
+        const cv = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+        const now = () => performance.now() + performance.timeOrigin, cy = Math.round(innerHeight * .5), x0 = Math.round(innerWidth * .85), x1 = Math.round(innerWidth * .4);
+        const ev = (t, x, y, b) => { for (const [C, n] of [[PointerEvent, t], [MouseEvent, t.replace('pointer', 'mouse')]]) cv.dispatchEvent(new C(n, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: t === 'pointermove' ? -1 : 0, buttons: b })); };
+        const take = window.__rrTake || (async () => ({ F: [] })), out = { mode: window.__rrMode || '頁面現況', url0: location.href.split('/@')[1].slice(0, 30) };
+        await take();
+        for (const k of ['drag', 'zoom']) {
+            const a = now(), R = []; let down = false, st = 0, last = 0;
+            await new Promise(d => { const f = () => { const n = now(), t = (n - a) / 1000; R.push(n); if (t > sec) { if (down) ev('pointerup', x1, cy, 0); return d(); }
+                if (k === 'drag') { if (!down) { down = true; st = t; ev('pointerdown', x0, cy, 1); } else { const q = (t - st) / .8; if (q >= 1) { ev('pointerup', x1, cy, 0); down = false; } else ev('pointermove', x0 + (x1 - x0) * q, cy + 60 * q, 1); } }
+                else if (t - last > .05) { last = t; cv.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: x0 - 300, clientY: cy, deltaY: t < sec / 2 ? 40 : -40 })); }
+                requestAnimationFrame(f); }; requestAnimationFrame(f); });
+            const b = now(), r = await take(); out[k] = { map: stat(r.F, a, b), raf: stat(R, a, b) };
+            await new Promise(d => setTimeout(d, 2500));
+        }
+        out.url1 = location.href.split('/@')[1].slice(0, 30); return out;
+    };
 })();
