@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.17.0
+// @version      1.17.1
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -3473,7 +3473,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         curSig: '', glowDone: false, colorOk: true, routeDraws: 0, broken: '', glowBroken: '', emph: false, everOk: false, hover: false, moving: false, moveTimer: 0, lateTries: 0, flight: 0, flightSeq: 0, lastCam: null,
         subs: new Map(),                // 上傳的 offset → { bytes, ver }
         slices: new Map(),              // 繪製的 offset → 找到的那一段（快取）
-        cls: new Map(),                 // offset → { ver, geo, k, mask }（mask：每段線段是不是我們的路線，null＝整批都不是）
+        cls: new Map(),                 // 「版本:offset:段數」→ { geo, sv, k, groups, mask }（mask：每段線段是不是我們的路線，null＝整批都不是）
         ver: 0, bufs: new Map(), locs: new WeakMap(), lastIdx: 0,
         batches: new Map(),             // 最近看到的導航路線批次 offset → { n, k, frame }（下一幀先畫它們的光暈）
         frameNo: 0,
@@ -3778,14 +3778,24 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const sc = glr.scene, geo = routeGeo(sc);
         lap('geo');
         // 這批是不是我們的路線：只看形狀（同一條路線換欄不用重判）；每批資料（offset＋版本）只判一次
-        let c = rt.cls.get(off);
-        if (!c || c.ver !== sub.ver || c.geo !== geo || c.sv !== rt.styleVer) {
-            const k = (c && c.ver === sub.ver) ? c.k : Array.from(gl.getUniform(prog, L.k));
+        // 分組（拆線段）只跟資料有關，一批只做一次；樣式貼圖變了只重查每組的顏色（v1.17.1）。
+        // 縮放時 Google 每一幀都在改樣式，以前整批重拆：長路線縮放 10 秒裡占 5.5 秒、掉到 9 幀（2026-12-17 使用者 Chrome 量）。
+        // 鍵要含版本與段數：不同緩衝的 offset 會重複，只用 offset 會互相蓋掉、每幀重算
+        const ck = sub.ver + ':' + off + ':' + n;
+        let c = rt.cls.get(ck);
+        if (!c || c.geo !== geo || c.sv !== rt.styleVer) {
+            if (!c) {
+                if (rt.cls.size > RT_CLS_MAX) rt.cls.clear();
+                rt.cls.set(ck, c = { k: Array.from(gl.getUniform(prog, L.k)), groups: segGroups(sub.bytes, n), mask: null });
+                lap('group');
+            }
             const info = {};
             const style = routeStyle(gl, prog, L);
-            c = { ver: sub.ver, geo, k, mask: routeMask(sub.bytes, n, k, geo, info, style), sv: rt.styleVer };
+            const mask = routeMask(sub.bytes, n, c.k, geo, info, style, c.groups);
+            // 結果一樣就沿用舊的那份：後面用它是不是同一份判斷要不要重對路線
+            if (!sameMask(mask, c.mask)) c.mask = mask;
+            c.geo = geo; c.sv = rt.styleVer;
             rtDiag({ off, n, route: !!c.mask, ...info });
-            rt.cls.set(off, c);
             lap('classify');
         }
         if (!c.mask) { rt.count('notRoute'); lap('skip'); return 'skip'; }
@@ -4185,6 +4195,31 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         return false;
     }
 
+    const RT_CLS_MAX = 3000;          // 記這麼多批的分組就整個清掉重來
+
+    /** 把一批線段依樣式（w.xy）分組，順便數每組的斷點（純函式，只跟資料有關） */
+    function segGroups(bytes, n) {
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const groups = new Map();
+        for (let i = 0; i < n; i++) {
+            const b = i * 20, key = dv.getUint16(b + 8, true) * 65536 + dv.getUint16(b + 10, true);
+            let g = groups.get(key);
+            if (!g) groups.set(key, g = { segs: [], breaks: 0, ex: 0, ey: 0 });
+            const sx = dv.getInt16(b, true), sy = dv.getInt16(b + 2, true);
+            if (g.segs.length && (Math.abs(sx - g.ex) > 1 || Math.abs(sy - g.ey) > 1)) g.breaks++;
+            g.ex = dv.getInt16(b + 4, true); g.ey = dv.getInt16(b + 6, true);
+            g.segs.push(i);
+        }
+        return groups;
+    }
+
+    /** 兩份「哪些線段是路線」內容一樣嗎 */
+    function sameMask(a, b) {
+        if (!a || !b || a.length !== b.length) return a === b;
+        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+        return true;
+    }
+
     /**
      * 這批線段裡哪些是我們的路線（純函式）。回傳每段一個 0／1 的 Uint8Array；一段都不是回 null。
      * 不能整批判斷（v1.8.0～1.9.4 的做法），實機量到兩種錯（v1.9.4，自行車短路線）：
@@ -4198,19 +4233,9 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
      *    17 級時路線旁的短街、建築輪廓、路線底下那條路本身（各自斷點少）還是被塗色（實機量：圖磚批 35 批全部有 >3 斷點的組，路線批全部 ≤1）。
      *  - 再每組判斷：均勻抽 RT_SAMPLES 段，「沿著」路線（nearRoute：夠近且方向相近）的比例 ≥ RT_NEAR_SHARE 才是選中路線。
      */
-    function routeMask(bytes, n, k, geo, info, style) {
+    function routeMask(bytes, n, k, geo, info, style, groups = segGroups(bytes, n)) {
         if (geo.pts.length < 2 || n < 1) return null;
         const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        const groups = new Map();
-        for (let i = 0; i < n; i++) {
-            const b = i * 20, key = dv.getUint16(b + 8, true) * 65536 + dv.getUint16(b + 10, true);
-            let g = groups.get(key);
-            if (!g) groups.set(key, g = { segs: [], breaks: 0, ex: 0, ey: 0 });
-            const sx = dv.getInt16(b, true), sy = dv.getInt16(b + 2, true);
-            if (g.segs.length && (Math.abs(sx - g.ex) > 1 || Math.abs(sy - g.ey) > 1)) g.breaks++;
-            g.ex = dv.getInt16(b + 4, true); g.ey = dv.getInt16(b + 6, true);
-            g.segs.push(i);
-        }
         const pairOf = key => (style ? style.pairOf(key >>> 16, key & 65535) : null);
         if (info) info.groups = [...groups.entries()].map(([key, g]) => [(key >>> 16) + ',' + (key & 65535), g.segs.length, g.breaks, pairOf(key)]);
         const tile = [...groups.values()].some(g => g.breaks > RT_MAX_BREAKS);
@@ -4219,6 +4244,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         for (const [key, g] of groups) {
             // 讀得到顏色就只看顏色：選中路線的本體色不管在哪一批、形狀怎樣都算——跟使用者看的是同一個東西
             const pair = pairOf(key);
+            g.colorOnly = false;       // 分組會沿用（v1.17.1），上次判斷留下的記號要清掉
             if (pair && style.isRoute(pair)) { take(g); continue; }
             if (pair && !style.fallback()) { if (tile || style.known()) continue; g.colorOnly = true; }
             if (tile) continue;
