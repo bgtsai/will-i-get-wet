@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.16.1
+// @version      1.16.2
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -3245,6 +3245,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     const GL_SIG_ROUTE = '3092/964';   // 線條（道路＋導航路線）：每幀第二次上傳相機後的那幾次繪製＝導航路線
     const CAM_STILL_PX = 0.25;         // 相機中心在畫面上差不到這麼多＝沒動
     const CAM_STILL_ZOOM = 1e-4;       // 倍率差不到這個比例＝沒縮放
+    const VIS_RECHECK_MS = 250;        // 看不見的畫布隔這麼久再看一次
     const GL_BUSY_MS = 100;            // Google 這麼久內自己畫過，就不另外請它重畫
     const GL_GLOW_HALF_PX = 19;        // 光暈往外擴到離中心這麼遠（SVG 版：寬 24 的線再模糊 5）
     const GL_GLOW_FADE_FROM_PX = 4;    // 光暈從離中心這麼遠開始淡出
@@ -3306,12 +3307,17 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         };
         // 頁面上另有隱藏的畫布（display:none）也跑同一批繪圖程式（推測是點擊判定用）。
         // 只處理看得見的那張：否則注入會用在隱藏畫布上、這一幀就不再注入（v1.6.5 實機：色帶整條不見）
-        // 每個 context 只判斷一次（讀 clientWidth 可能觸發排版，不能每次 useProgram 都讀）
+        // 看得見就記住、不再問（讀 clientWidth 可能觸發排版，不能每次 useProgram 都讀）；看不見的隔一陣子再問一次：
+        // 頁面剛載入時地圖畫布可能還沒排版、寬度是 0，記死的話整頁都不會注入（2026-12-17 使用者 Chrome 抓到：路線沒換色、只剩 SVG）
         const visCache = new WeakMap();
         const visible = gl => {
-            let v = visCache.get(gl);
-            if (v === undefined) { const cv = gl.canvas; v = !!cv && cv.clientWidth > 0; visCache.set(gl, v); }
-            return v;
+            const v = visCache.get(gl);
+            if (v === true) return true;
+            const now = performance.now();
+            if (v !== undefined && now < v) return false;
+            const cv = gl.canvas, ok = !!cv && cv.clientWidth > 0;
+            visCache.set(gl, ok || now + VIS_RECHECK_MS);
+            return ok;
         };
         P.useProgram = function (p) {
             const t0 = performance.now();
@@ -4684,7 +4690,7 @@ void main(){
     async function quietBeforeMove() {
         const tok = rt.flight = ++rt.flightSeq;
         markMapMoving();
-        if (!glLive()) return tok;
+        if (!glLive()) { noteMapActivity(false); return tok; }   // SVG 色帶不會跟著地圖動：先淡出，飛完再畫
         const f0 = glr.frame;
         glRequestRedraw(true);
         for (let t = 0; t < GL_REDRAW_WAIT_MS && glr.frame === f0; t += 16) await wait(16);
@@ -5365,7 +5371,10 @@ void main(){
     /** 跑一趟飛行：不管怎麼結束（飛完、不用動、中途停手、出錯）都收掉「飛行中」 */
     async function withFlight(steps) {
         const f = { tok: 0 };
-        try { return await steps(f); } finally { if (f.tok) endFlight(f.tok); }
+        try { return await steps(f); } finally {
+            if (f.tok) endFlight(f.tok);
+            if (!glLive()) noteMapActivity(false);   // 網址更新後由 settleRibbon 重畫
+        }
     }
 
     async function focusMapSteps(flight, lat, lon) {
