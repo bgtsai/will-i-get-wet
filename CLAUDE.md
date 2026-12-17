@@ -4,14 +4,14 @@
 
 ## 目前狀態
 - main 與 dev：v1.17.2，**使用者確認 Firefox 換色與粗色帶都正常**（2026-12-17）。舊的 Route Rain 已刪；Chrome 多裝的那份新版刪了沒，還沒回答。
-- **v1.18.0 在分支 bg-worker，等使用者在 Firefox 與 Chrome 確認**，還沒進 dev／main。預設改成背景執行緒畫粗色帶、一直顯示；設定裡「地圖色帶」可換回舊做法或疊在地圖上。
+- **v1.18.1 在分支 bg-worker（修毛刺、拉近時加寬），等使用者確認**，還沒進 dev／main。預設改成背景執行緒畫粗色帶、一直顯示；設定裡「地圖色帶」可換回舊做法或疊在地圖上。
 - 氣象資料：改由 Dispatcher V3（Google Apps Script，watchingeye2K/RSS_workflows 的 dispatcher/targets/will_i_get_wet.json）每小時 30 分觸發，GitHub 排程與間隔檢查已拿掉。16:46 手動執行 `tick` 觸發成功，token 沒問題。
 - Dispatcher V3 今天停擺約 2 小時 20 分（15:52～18:12），18:12、18:24 已自己恢復，沒有重建觸發器，原因不明（知識庫 25 第 ⑪ 節）。
 - 除錯外殼：使用者已裝（4.0.0.1），目前關閉待命。
 - 正式版機制：document-start 刪 OffscreenCanvas／transferControlToOffscreen，逼 Google 在主執行緒用 WebGL 畫，再改寫線條 shader 換路線色。細節見知識庫 12 第 ⑥ 節。
 
 ## 下一步
-### 1. v1.18.0 實機確認
+### 1. v1.18.1 實機確認
 - Firefox：雲端開不了真的 Google 地圖（代理憑證不受信任；改憑證的指令被自動模式擋下，沒有再試），只在 Firefox 引擎＋模擬地圖驗過。由使用者從 bg-worker 裝：路線有沒有粗色帶、拖曳縮放順不順、ⓘ 有沒有變紅。
 - Chrome：看順暢度與網格重算（程式裡 `__rrBg.state.build`＝[頂點數, 毫秒]）。
 
@@ -23,7 +23,7 @@
 
 ## 背景執行緒粗色帶怎麼運作（v1.18.0）
 - 設定鍵 `bgRibbon`：`'always'`（預設）／false＝舊做法；`glRibbon` false＝疊在地圖上；`bgRibbonFail`＝失敗紀錄 {ver, at, why}。
-- 包住名叫 mc0 的 Worker，在裡面「線都畫完、第一個地名之前」畫自己的三角形（`bgWorkerMain`）；網格在主執行緒算好交過去（`bgPush`），標記點另外送、不重算網格。Google 的藍線完全被蓋住，不需要換色。
+- 包住名叫 mc0 的 Worker，在裡面「線都畫完、第一個地名之前」畫自己的三角形（`bgWorkerMain`）；每段各自加粗、圓頭，跟 v1.17.2 加粗 Google 線段同一套（`thick`、BG_SEG_VS／FS，不要改回自己拉帶子），寬度看 BG_GOOGLE_W；線段在主執行緒算好交過去（`bgPush`），標記點另外送、不重算網格。Google 的藍線完全被蓋住，不需要換色。
 - 鏡頭（`origin`、`draw`）：Google 每幀上傳 2048 bytes 的 FrameUniforms，第 128 個數字起是 clipFromWorld、第 220 個起是「世界 → 地球座標」；平移量只準到約 1 公尺，用圖磚原點校正。Worker 每 80 毫秒最多回報一次鏡頭（級數、中心、傾斜）。
 - 自我檢查（`bgWatch`、`bgFail`）：20 秒沒看到背景執行緒畫地圖、鏡頭跟網址連 3 次對不上、Worker 裡出錯 → 這一頁疊在地圖上、ⓘ 變紅，下次開頁面用舊做法；7 天後或腳本換版再試。Google 的背景程式載入失敗（地圖會空白）→ 記下來後自動重新整理一次。
 - 使用者 Chrome 實測（2026-12-17，實驗版）：連續縮放 10 秒 53 幀／卡頓 25（沒裝腳本 48／23）；一直拖到新地方 8 秒卡頓 0（舊做法 22、沒裝腳本 2）。v1.18.0 還沒量。
