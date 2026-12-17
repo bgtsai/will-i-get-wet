@@ -58,6 +58,8 @@ window.frame = () => {
   gl.uniform3fv(L('c'), [hi(CAM.cx), hi(CAM.cy), 0]);
   gl.uniform3fv(L('d'), [CAM.cx - hi(CAM.cx), CAM.cy - hi(CAM.cy), 0]);
   gl.uniformMatrix4fv(L('n'), false, [2/400,0,0,0, 0,-2/300,0,0, 0,0,0,0, 0,0,0,1]);
+  // Google 有一個同簽章的相機程式，在真正的倍率之前先送一個小 256 倍的值（2026-12-16 實機，17 級）
+  gl.uniform1f(L('s'), CAM.S / 256);
   gl.uniform1f(L('s'), CAM.S);
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -123,7 +125,7 @@ def run(engine, pw):
     check('記住了會畫地圖的 rAF 回呼', r['hasTick'])
     # 內容變了、地圖沒動：靠記下的回呼要求重畫
     n0 = pg.evaluate("window.frames")
-    pg.evaluate("""() => { const rr = window.__rr; rr.glr.scene.pal = rr.PALETTES.m; rr.glRequestRedraw(); }""")
+    pg.evaluate("""() => { const rr = window.__rr; rr.glr.scene = { ...rr.glr.scene, pal: rr.PALETTES.m }; rr.glRequestRedraw(); }""")
     pg.wait_for_timeout(300)
     r2 = pg.evaluate("({ n: window.frames, px: window.px })")
     check('要求重畫：不用動地圖也重畫一幀、換成 M 藍', r2['n'] > n0 and near(r2['px']['right'], (40, 71, 116)), r2)
@@ -136,14 +138,21 @@ def run(engine, pw):
     # 要求重畫要節流：同一刻請 5 次只多畫 1 幀；Google 剛畫過（地圖在動）就不請
     pg.wait_for_timeout(300)
     n1 = pg.evaluate("window.frames")
-    pg.evaluate("() => { for (let i = 0; i < 5; i++) window.__rr.glRequestRedraw(); }")
+    pg.evaluate("() => { const g = window.__rr.glr; g.scene = { ...g.scene }; for (let i = 0; i < 5; i++) window.__rr.glRequestRedraw(); }")
     pg.wait_for_timeout(300)
     n2 = pg.evaluate("window.frames")
     check('同一刻請 5 次重畫只多畫 1 幀', n2 - n1 == 1, (n1, n2))
+    pg.evaluate("window.__rr.glRequestRedraw()")
+    pg.wait_for_timeout(300)
+    check('內容沒變時不多畫', pg.evaluate("window.frames") == n2)
     pg.evaluate("() => { window.frame(); window.__rr.glRequestRedraw(); }")
     pg.wait_for_timeout(300)
     n3 = pg.evaluate("window.frames")
     check('Google 剛畫過就不另外請它重畫', n3 - n2 == 1, (n2, n3))
+    # Google 剛畫過、之後內容才變：不能只略過，要補一次，不然舊內容會留在畫面上
+    pg.evaluate("() => { const g = window.__rr.glr; window.frame(); g.scene = { ...g.scene }; window.__rr.glRequestRedraw(); }")
+    pg.wait_for_timeout(400)
+    check('Google 剛畫過、內容才變：稍後補畫一幀', pg.evaluate("window.frames") - n3 == 2)
     # 連續帶子：轉角處前後兩段共用頂點（不再各自一塊四邊形）
     sh = pg.evaluate("""() => { const rr = window.__rr; const pts = []; for (let i = 0; i < 40; i++) pts.push({ x: i * 4, y: (i % 2) * 3 });
       const v = rr.buildRibbonMesh([{ level: 1, pts }], rr.PALETTES.k2, null); const n = v.length / 14; const g = [];

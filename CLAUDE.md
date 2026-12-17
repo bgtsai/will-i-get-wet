@@ -4,16 +4,17 @@
 
 ## 目前狀態
 - main：v1.15.0，只改名、換網址，功能等於 RouteRain v1.14.3。還沒給使用者裝。
+- dev：v1.16.0，三個問題都修好、加了讓位程式，雲端真 Google 地圖看像素驗過；使用者 Chrome 還沒驗，外殼安裝連結已給。
 - 新排程（cwa_fetch.yml）2026-12-17 手動跑過：22/22 縣市成功，授權碼正常；自動排程還沒看到第一次觸發。
 - 使用者電腦上裝的還是舊的「Route Rain — 路線降雨預報」v1.14.3（browser-tools），資料也還讀舊 repo，所以舊排程先不能停。
 - 機制：Google 地圖在主執行緒用 WebGL 畫（document-start 刪 OffscreenCanvas／transferControlToOffscreen），改寫它的線條 shader 換路線色；認路線看樣式貼圖的本體色（深藍紫、亮度 < 45、a ≥ 128）。細節見 docs/開發紀錄.md 與知識庫 12 號第 ⑥ 節。
 
 ## 下一步（使用者 2026-12-17 已授權整套直接做完）
-1. 照知識庫 33 號第 ⑪ 節：`node dev.js start`（工具 bgtsai/userscript-dev-shell）建 dev 與除錯外殼，讓位程式也要加。
-2. 在 dev 修三個問題，先在雲端的真 Google 地圖上測（tests/lab/repro.py）：
-   - **小圈圈**：停在 17 級時 Google 換成同簽章的另一個相機程式，矩陣後先送 o＝2^17 才送真正的倍率 p＝2^25，我們取第一個 uniform1f 就錯。修法驗過一次：`p.S === undefined || x > p.S`。
-   - **滑鼠離開面板，粗色帶要消失**：hover／emph 已變 false，但 Google 沒再畫新的一幀，GL 裡的粗色帶擦不掉（修了倍率也一樣）。驗收看截圖，不看旗標。
-   - **急轉彎不能有毛刺**：粗色帶改用 Google 自己的線段加粗（v1.9 的 routeGlow 還在、沒呼叫），外觀照舊：光暈＋掃描線。
+1. （已完成）建 dev 與除錯外殼、讓位程式。
+2. （已完成，v1.16.0）三個問題，根因與修法：
+   - 小圈圈：矩陣後的 uniform1f 取最大的那個。
+   - 離開面板擦不掉：地圖靜止時重跑 Google 的 rAF 回呼不會畫。改成叫它的鏡頭物件 moveTo 同一個位置、不跑動畫（`nudgeGoogle`，H＝2），雲端約 70 ms 就畫一幀，網址不變。`glShownLatest()` 記畫面上是不是最新內容，不是就補請。位置完全相同時 Google 只貼快取底圖，所以關閉面板時移 1e-9 度，讓路線變回藍色。
+   - 急轉彎毛刺：`routeRedraw(gl, true)` 用 Google 的線段畫光暈、外框、填色三趟；光暈由內往外分 5 圈；級數交界的漸變由 `segmentLevels()` 算。靜止時 Google 的 VAO 裡屬性是關掉的，要用自己的 VAO，不然畫出空的、也沒有錯誤。
 3. 給使用者外殼安裝連結（裝一次，並關掉舊的 Route Rain），在他的 Chrome 上實測：民生西路→石門洞繞圈機車路線。
 4. `dev.js finish` → 給正式版連結 → 使用者確認後：停掉並刪除 browser-tools 的 route_rain_cwa_fetch.yml 與 route-rain/，README 與 CLAUDE.md 改成指向這裡；提醒他刪舊腳本、換 RSS 訂閱網址（cwa_status.xml）。
 
@@ -28,6 +29,8 @@
 
 ## 怎麼測
 - tests/：test_panel、test_ribbon、test_focus、test_modes（可加 `--shots 目錄`）、test_route_pick、test_gl（Python＋Playwright，`--engines chromium`）；test_route_mask.js（要 acorn，用 NODE_PATH 指過去）、test_short_title.js。看完沒有 FAIL 才 commit。
+- tests/test_segment_levels.js（`--mutants`）。
+- tests/lab/check_ribbon.py：在雲端開真的 Google 地圖，看截圖像素驗三個修正（約 45 秒，改到色帶一定要跑）。
 - tests/lab/repro.py：在雲端開真的 Google 地圖（偽裝顯示卡），重現小圈圈，並印出每次注入的模式與倍率。
 - 遠端會自動 commit 氣象快取，推送前先 fetch 再 rebase。
 
