@@ -2,7 +2,7 @@
 // 從腳本用 acorn 依節點範圍抽出 routeMask 與相依的純函式／常數，餵假的線段資料（每筆 20 bytes：int16×4 起訖、uint16×2 樣式）。
 const fs = require('fs'), path = require('path');
 const acorn = require(require.resolve('acorn', { paths: [process.cwd(), '/home/claude/jstools'] }));
-const NAMES = ['RT_NEAR', 'RT_NEAR_SHARE', 'RT_SAMPLES', 'RT_PARALLEL', 'RT_MAX_BREAKS', 'RT_CELL', 'segMid', 'nearIdx', 'nearRoute', 'SEL_HUE_GAP', 'SEL_MAX_LUM', 'SEL_MIN_ALPHA', 'RT_COLOR_MISS_MAX', 'isSelFill', 'routeMask'];
+const NAMES = ['RT_NEAR', 'RT_NEAR_SHARE', 'RT_SAMPLES', 'RT_PARALLEL', 'RT_MAX_BREAKS', 'RT_CELL', 'segMid', 'nearIdx', 'nearRoute', 'SEL_HUE_GAP', 'SEL_MAX_LUM', 'SEL_MIN_ALPHA', 'RT_COLOR_MISS_MAX', 'isSelFill', 'segGroups', 'segsOf', 'routeMask', 'sameMask'];
 
 function extract(src) {
     const ast = acorn.parse(src, { ecmaVersion: 2022 });
@@ -16,11 +16,11 @@ function extract(src) {
     })(ast);
     const miss = NAMES.filter(x => !out[x]);
     if (miss.length) throw new Error('抽不到：' + miss);
-    return new Function(NAMES.map(x => out[x]).join('\n') + '\nreturn { routeMask, RT_CELL, isSelFill, RT_COLOR_MISS_MAX };')();
+    return new Function(NAMES.map(x => out[x]).join('\n') + '\nreturn { routeMask, segGroups, sameMask, RT_CELL, isSelFill, RT_COLOR_MISS_MAX };')();
 }
 
 function run(src) {
-    const { routeMask, RT_CELL, isSelFill, RT_COLOR_MISS_MAX } = extract(src);
+    const { routeMask, segGroups, sameMask, RT_CELL, isSelFill, RT_COLOR_MISS_MAX } = extract(src);
     // 世界座標：k＝[x0,y0,_,w]，端點＝k.xy＋D·w/16。取 w＝16e-7 → 1 單位 D ＝ 1e-7 世界（約 4 m）
     const k = [0.8376, 0.4281, 16, 16e-7];
     const W = (dx, dy) => [k[0] + dx * 1e-7, k[1] + dy * 1e-7];
@@ -93,6 +93,16 @@ function run(src) {
     checks.push(['顏色一直對不上：退回幾何判斷，選中路線照樣換色', !!mE && all(of(A, mE, [90, 2]), 1)]);
     const mE0 = routeMask(pack(A), A.length, k, geo, null, mkStyle({ '90,2': '10.120.40.255/0.0.0.255', '90,0': ALT, '90,1': ALT }));
     checks.push(['剛開始顏色對不上時不退回（先不塗）', mE0 === null]);
+    // v1.17.1：分組只做一次、樣式改了沿用（同一格換成別的樣式：選中路線的代號變成街道、替代的變成選中）
+    const gC = segGroups(pack(C), C.length), st3 = mkStyle({ '90,2': ST, '91,0': SEL });
+    const c1 = routeMask(pack(C), C.length, k, geo, null, st1, gC), c2 = routeMask(pack(C), C.length, k, geo, null, st3, gC), c3 = routeMask(pack(C), C.length, k, geo, null, st1, gC);
+    checks.push(['沿用分組：樣式改了，結果跟著變', !!c2 && all(of(C, c2, [90, 2]), 0) && all(of(C, c2, [91, 0]), 1)]);
+    checks.push(['沿用分組：改回來，結果跟重新分組一樣', sameMask(c1, mC) && sameMask(c3, mC) && !sameMask(c2, c1) && !sameMask(null, c1) && sameMask(null, null)]);
+    const odd = new Uint8Array(C.length * 20 + 1); odd.set(pack(C), 1);
+    checks.push(['資料起點沒對齊時分組一樣', sameMask(routeMask(odd.subarray(1), C.length, k, geo, null, st1), mC)]);
+    const gA = segGroups(pack(A), A.length), stX = { '90,2': '10.120.40.255/0.0.0.255', '90,0': ALT, '90,1': ALT };
+    routeMask(pack(A), A.length, k, geo, null, mkStyle(stX), gA);
+    checks.push(['沿用分組：上次顏色對不上的記號不留到下次（改用幾何時照樣認得）', sameMask(routeMask(pack(A), A.length, k, geo, null, mkStyle({}), gA), mA)]);
     return checks;
 }
 
@@ -107,7 +117,7 @@ if (process.argv.includes('--mutants')) {
     // 反證：每個改壞版至少要有一項檢查失敗
     const mutants = [
         ['斷點不設上限', s => s.replace('const RT_MAX_BREAKS = 3;', 'const RT_MAX_BREAKS = 1e9;')],
-        ['不分組（整批一起判斷）', s => s.replace('const b = i * 20, key = dv.getUint16(b + 8, true) * 65536 + dv.getUint16(b + 10, true);', 'const b = i * 20, key = 0;')],
+        ['不分組（整批一起判斷）', s => s.replace('const key = (D[o + 4] & 65535) * 65536 + (D[o + 5] & 65535);', 'const key = 0;')],
         ['只看單組斷點（v1.10.0）', s => s.replace('            if (tile) continue;\n', '            if (g.breaks > RT_MAX_BREAKS) continue;\n')],
         ['不看方向', s => s.replace('if (!U2 || !L2 || dot * dot >= RT_PARALLEL * RT_PARALLEL * U2 * L2) return true;', 'return true;')],
         ['不看顏色（v1.10.x）', s => s.replace('if (pair && style.isRoute(pair)) { take(g); continue; }', '')],
@@ -117,6 +127,8 @@ if (process.argv.includes('--mutants')) {
         ['不看色調', s => s.replace('const SEL_HUE_GAP = 50;', 'const SEL_HUE_GAP = -999;')],
         ['不退回幾何', s => s.replace('if (pair && !style.fallback())', 'if (pair)')],
         ['一開始就退回', s => s.replace('if (pair && !style.fallback())', 'if (pair && false)')],
+        ['沿用分組時記號沒清', s => s.replace('g.colorOnly = false;', '')],
+        ['比對永遠說一樣', s => s.replace('if (a[i] !== b[i]) return false;', '')],
         ['不看貼不貼著', s => s.replace('if (hit < m * RT_NEAR_SHARE) continue;', '')],
     ];
     let miss = 0;
