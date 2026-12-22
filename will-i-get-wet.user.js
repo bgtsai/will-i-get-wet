@@ -3,7 +3,7 @@
 // @name:zh-TW   會淋到雨嗎
 // @name:en      Will I Get Wet
 // @namespace    https://github.com/bgtsai/will-i-get-wet
-// @version      1.18.1
+// @version      2.0.0
 // @description  在 Google Maps 路線畫面底部加一個時間軸面板，顯示沿途各點在不同出發時間下的降雨機率
 // @author       bgtsai
 // @homepageURL  https://github.com/bgtsai/will-i-get-wet
@@ -26,6 +26,81 @@
 // @run-at       document-start
 // ==/UserScript==
 
+/*
+ * 會淋到雨嗎 v2.0.0 修改索引（v1.18.2～v1.18.17 為另一個 AI 的本地版本號，基準 v1.18.1）。逐段對照見 docs/開發紀錄.md。
+ * 改動編號按各次升版的差異排列。後續版本可能已取代早期方案。
+ * v1.18.17 [17.01–17.04] 分離固定表頭與站點捲動區，頁尾跟隨表身回彈。
+ * v1.18.16 [16.01–16.05] 整列翻頁、封閉雙色框、左欄對齊與實測級數置中。
+ * v1.18.15 [15.01–15.04] 首次取景追蹤、移動中簡化光暈、提高深紫掃描線辨識度。
+ * v1.18.14 [14.01–14.04] 首次取景以螢幕投影驗收，必要時只校正一次。
+ * v1.18.13 [13.01–13.04] 原生路線直接換色、批次檢核、靜止重畫與飛行銜接。
+ * v1.18.12 [12.01–12.06] 恢復地圖內部色帶、靜止時還原地名，首次取景與站點共用鏡頭。
+ * v1.18.11 [11.01–11.05] 獨立重畫唯一的降雨色帶；首次開啟只送出一次鏡頭指令。
+ * v1.18.10 [10.01–10.09] 以實際可視區縮放並校正全程。移除 .3 的 SVG 路線，改由同一 WebGL 場景確認最新繪製。
+ * v1.18.2
+ * [2.01] 標題列增至 44 px，收合後給文字與按鈕適當空間。
+ * [2.02] 加大時間列與箭頭上方空間，後續 .3 和 .5 再調整位置。
+ * [2.03] 提高藍色最深級與描邊亮度，避免橫向掃描線使深藍近黑。紫色色票不變。
+ * [2.04] 調整卡片圓角、按鈕、提示、時間列底色。收合時移除上內距，時間列維持箭頭游標並禁止文字選取。
+ * [2.05] 縮短左上角遮罩 6 px，避免第一個整點圓標被裁掉。
+ * [2.06] 降低欄框光暈，避免擋住相鄰雨量格。
+ * [2.07] 收合時取消預覽，避免展開後留有舊時段。
+ * [2.08] 用欄位總寬、側欄及捲軸限制面板寬度，讓寬螢幕露出更多地圖。
+ * [2.09] 高度改變後重新量測捲軸並修正寬高，避免多出水平捲軸。
+ * [2.10] 拖拉高度結束時重算可用空間。
+ * [2.11] 加入可點擊時間列的文字提示。
+ * [2.12] 保留 innerW，供版面計算重用。
+ * [2.13] 將重複的捲軸量測移入 layoutPanel，統一初次顯示與重排。
+ * [2.14] 顯示已鎖定出發時間，滑過其他欄仍可辨識鎖定值。
+ * [2.15] 讓首個圓標左緣可點，時間列不觸發地圖跳轉。
+ * [2.16] 同一影格只處理最後一次移動。捲動、離開及點擊取消未處理的預覽，點格才定位。
+ * [2.17] Worker 合併重畫，缺少回呼時直接要求補畫。有回呼卻停滯時以 60 ms 監看，減少舊版 120 ms 延遲。
+ * [2.18] 面板內略過 GL_BUSY_MS 的等候，地圖移動時仍保留防干擾檢查。
+ * [2.19] 重用世界座標，跨欄只替換降雨級數，避免重算整條路線。
+ * [2.20] 暫用 SVG 時同步更新色帶，座標不符時清除。使用者實測仍有延遲，後由 .3 增加獨立預覽。
+ * v1.18.3
+ * [3.01] 曾將三角形移入框內以改善擁擠，.5 已改回框外。
+ * [3.02] 捲動格線與固定標頭分層，避免藍線穿過表頭。當時兩種框頂造型在 .5 統一。
+ * [3.03] 移出面板時移除獨立預覽，回到原本地圖繪製。
+ * [3.04] 關閉時清掉滑鼠停留狀態，避免重開後誤判。
+ * [3.05] 相同時段只顯示黑框，防止兩框重疊。
+ * [3.06] 收到新相機資料時標記移動，避免預覽貼在舊位置。
+ * [3.07] 地圖停穩後重新畫預覽。
+ * [3.08] 移動開始立即移除預覽。
+ * [3.09] 卸除色帶時同步清理預覽節點。
+ * [3.10] 讓 projectedRuns 接受即時相機投影和快取識別，避免依賴更新較慢的網址。
+ * [3.11] 讓 SVG 繪圖接受額外寬度，以對齊不同縮放下的路線。
+ * [3.12] 限制預覽漸層分段數，避免高倍率下產生太多節點。
+ * [3.13] 隔離 SVG 定義名稱，調整外框、遮罩和填色寬度，避免預覽重複疊光暈。
+ * [3.14] 加入 paintPreview、dropPreview 並接入 drawRibbon。地圖靜止時在畫布旁直接畫 SVG，滑鼠不必離開，原有 WebGL 流程仍運作。
+ * v1.18.4
+ * [4.01] 更新遮蔽方式的註解。
+ * [4.02] 以無 name 的單行 textarea 取代 password，不把已存授權碼寫進 HTML，附上忽略自動填入提示。
+ * [4.03] 移除舊欄位參數，說明直連氣象署時會送出授權碼。
+ * [4.04] 用記憶體變數 draft 保留編輯值。遮蔽時只顯示圓點，處理選取、輸入、刪除、貼上，禁止換行、拖放與原生歷史編輯，初始焦點移到色帶選單。
+ * [4.05] 切換直連模式時檢查 draft，避免讀到圓點。
+ * [4.06] 眼睛按鈕切換顯示，儲存讀取 draft。非空值一律校驗 CWA 格式，快取模式可清空。沿用 GM 儲存鍵。
+ * [4.07] 保持新文字區為單行，維持原本眼睛按鈕位置。
+ * [4.08] 將時間列提示樣式改名，避免覆蓋設定說明。
+ * [4.09] 同步更新表頭提示元素的類別。
+ * [4.10] 同步更新提示查詢選擇器。
+ * v1.18.5
+ * [5.01] 採用方案 C。框線厚 1 px、內部留白 14 px、黑色箭頭高 7 px，尖端與框頂相隔 3 px。
+ * [5.02] 增加獨立 rainCellStyle 儲存鍵，只有 c6 顯式選用方塊，無值或無效值使用 c3。
+ * [5.03] 開啟設定先保存原始樣式，供取消還原。
+ * [5.04] 在配色下方新增 C3、C6 單選與四級色樣。樣本沿用目前色票。
+ * [5.05] 變更即時預覽，取消、Esc 和點背景都恢復原樣。
+ * [5.06] 通過授權碼檢查才儲存色塊偏好。單改樣式無須重抓氣象。
+ * [5.07] 控制設定視窗高度，允許小視窗內部捲動。
+ * [5.08] 固定底部取消與儲存列，讓矮螢幕也能操作。
+ * [5.09] 移除 .3 的黑框專用頂端位置和藍框專用圓角，將三角形置中於框外。
+ * [5.10] 上下框統一 4 px 圓角，藍黑框共用尺寸與定位。
+ * [5.11] C3 使用 70% 實心半徑的放射漸層。C6 以兩個方向的遮罩交集近似柔邊方塊。只影響表格、摘要與樣本，無資料斜紋維持不變。
+ * [5.12] 建立面板時載入偏好，重新開啟沿用上次儲存的樣式。
+ */
+/* v1.18.6 [6.01–6.09] 設定樣本與欄距對齊表格，移除強制換行。
+ * 可在左側地點後安排多段休息。時間偏移只用於氣象查詢和顯示，地理投影保持原始節點。
+ * 詳細修改範圍與驗證步驟見 docs/開發紀錄.md。 */
 /* eslint-disable no-unused-vars */
 (function () {
     'use strict';
@@ -99,7 +174,7 @@
     // 比例照 GitHub 活躍度方格（10×10、上下左右間距 3、圓角 2）放大：上下左右間距一樣，看起來才勻稱
     // （v1.11 以前左右 1 px、上下 4 px，看起來是一條條橫線）。
     const PANEL_RIGHT_GAP_PX = 64;             // 右側讓出給 Google 的縮放鈕與街景小人
-    const PANEL_TITLE_H_PX = 40;               // 標題列高度（收合時整個面板只剩這麼高）
+    const PANEL_TITLE_H_PX = 44;
     const PANEL_DEFAULT_H_PX = 288;            // 使用者還沒拖拉過時的面板高度
     const PANEL_MAP_MIN_PX = 80;               // 拖拉上限：面板上方至少留這麼多地圖
     const PANEL_MIN_ROWS = 3;                  // 拖拉下限：至少看得到這麼多列
@@ -107,20 +182,25 @@
     const COL_PITCH_PX = 14;                   // 每欄節距（色塊＋3px 間距）
     const ROW_PITCH_PX = 14;                   // 每列節距（同欄距：四面間距一樣）
     const LABEL_W_PX = 140;                    // 左側地點欄寬度（sticky）
-    const LABEL_TIME_W_PX = 36;                // 地點欄裡時間的固定寬度，靠右對齊才排得整齊
+    const LABEL_TIME_W_PX = 42;                // 地點欄裡時間的固定寬度，靠右對齊才排得整齊
     // 標頭各層的 y。整點圓 18、15 分小點 4 都是偶數，軸線也取 2px，
     // 圓心才會落在線的正中、而且左右也對得上 12px 色塊的中心（03 第④節奇偶數原則）。
     // mockup 的軸線 1px、小點 3px 會落在半像素，這裡各加 1px。
-    const PIN_Y_PX = 1;                        // 已釘住那一欄的 ▼（高 8，到 9）
+    // [9.01] 上方收緊 9px，箭頭下方增加 2px。內框仍保留方案 C 的 14px。
+    const PIN_Y_PX = 5;
+    const PIN_GAP_PX = 5;
+    // [9.02] 固定地名底色與標頭同寬，餘下 6px 用作透明間隔，讓出欄框與光暈。
+    const LABEL_GUTTER_PX = 6;
+    const LABEL_FACE_PX = LABEL_W_PX - LABEL_GUTTER_PX;
     // 欄框上緣離「沿路最濕」留這麼多（v1.14.0 使用者要求：框不要剛好貼著摘要格，上面留呼吸空間）
-    const COLBOX_TOP_GAP_PX = 4;
-    const SUM_Y_PX = 15;                       // 「沿路最濕」摘要格：欄框上緣 11＝▼ 下緣 9＋2
+    const COLBOX_TOP_GAP_PX = 14 + 1; // 框內留白 14px，加 1px 框線
+    const SUM_Y_PX = PIN_Y_PX + 7 + PIN_GAP_PX + COLBOX_TOP_GAP_PX;
     const SUM_H_PX = 11;                       // v1.14.0 改成跟格子一樣的圓角正方形（CELL_PX）
-    const AXIS_Y_PX = 38;                      // 時間軸線（2px 高，中心在 39；整點圓 29～49，離摘要格 3px）
+    const AXIS_Y_PX = SUM_Y_PX + 31;
     const HOUR_DOT_PX = 20;                    // 整點圓（含白圈；18 時兩位數字只剩約 14 px 寬太擠）
     const HOUR_RING_PX = 2;                    // 整點圓外的白圈
     const QUARTER_DOT_PX = 4;                  // 15 分小點
-    const HEAD_H_PX = 56;                      // 標頭總高（sticky）
+    const HEAD_H_PX = AXIS_Y_PX + 23;
     const GRID_BOTTOM_PAD_PX = 8;              // 最後一列下方的留白
     const END_ROW_H_PX = 28;                   // 最底下「下面沒有資料了」那一行（捲到底時看得出是到底了，不是卡住）
     const COLBOX_PAD_PX = 2;                   // 欄框比色塊每邊多出的寬度
@@ -135,24 +215,18 @@
     const RIBBON_PIECE_PX = 3;                 // 交界漸變區切成這麼長的小段各自上色
     // 光暈：色帶下墊一層模糊的寬線，顏色用同色系第 3 級填色（最深那級才像發光、不像陰影）。
     // 強度跟雨勢走：第 1～4 級不透明度依序，使用者定「最強到 0.6，其他依次降」
-    const RIBBON_GLOW_EXTRA_PX = 10;           // 光暈比外框寬這麼多
-    const RIBBON_GLOW_BLUR_PX = 5;             // feGaussianBlur 的 stdDeviation
     const RIBBON_GLOW_ALPHA = [0.15, 0.3, 0.45, 0.6];
     // S1 掃描線：色帶上固定不動的橫向細線（每 SCAN_PITCH_PX 一條、高 1px）
     const RIBBON_SCAN_PITCH_PX = 3;
     const RIBBON_SCAN_ALPHA = 0.28;
     const RIBBON_MIN_STEP_PX = 2;              // 投影後離上一點不到這麼遠就略過，點數少一個量級
-    const RIBBON_FADE_MS = 150;                // 地圖一被操作就淡出
     const SETTLE_LATE_MS = 100;                // 停穩計時器遲到超過這麼久＝整頁剛卡住過，重新等一次
     const SETTLE_LATE_MAX = 5;                 // 最多連續重等幾次（電腦一直很忙時也要畫得出來）
     const MOVE_SETTLE_MS = 300;                // 地圖停下這麼久沒再動，才算移動結束（粗色帶可以開回來）
-    // 拖動中網址的 @ 不更新，放開約 0.5 秒才更新（12 第④節實測）：
-    // 最後一次操作後至少等這麼久，而且連續兩次輪詢網址都沒變，才重畫
-    const RIBBON_IDLE_MS = 700;
-    const RIBBON_POLL_MS = 200;
     const MARK_R_PX = 9;                       // 指到某格時，地圖上標出那個點的圈
     // 開啟時把整條路線移進面板上方的可見區
-    const FIT_MARGIN_PX = 48;                  // 路線離可見區四邊至少留這麼多
+    const FIT_FILL = 0.94; // [12.05] 以可見區限制軸為基準，另留端點安全間距。
+    const FIT_MARGIN_PX = 48;                  // 單點定位使用
     const FIT_MAX_ZOOM = 17;                   // 很短的路線也不拉得比這更近（跟 Google 點節點的層級一致）
     // 自動隱藏與讓位（mockup 第 5～7 區）
     const SIDEBAR_GAP_PX = 9;                  // 左側面板被打開時，底部面板左緣離展開鈕右緣（mockup：519→528）
@@ -220,15 +294,23 @@
     const KEY_PLACE_CACHE = 'placeNameCache';
     const KEY_SOURCE_MODE = 'forecastSourceMode';   // 'github'（預設）｜'api'
     const KEY_PANEL_HEIGHT = 'panelHeight';         // 使用者拖拉過的面板高度（px）
+    const KEY_CELL_STYLE = 'rainCellStyle';
+    const readCellStyle = () => GM_getValue(KEY_CELL_STYLE, 'c3') === 'c6' ? 'c6' : 'c3';
+    function previewCellStyle(value) {
+        if (state.panel) state.panel.dataset.rrShape = value;
+    }
     const KEY_PALETTE = 'ribbonPalette';            // 'k2'｜'m'
-    const KEY_BG = 'bgRibbon';                      // 'always'（預設）＝在 Google 的背景執行緒裡畫粗色帶；false＝舊做法（逼回主執行緒、只換路線顏色）
+    const KEY_BG = 'bgRibbon'; // [13.01] always 常駐原生，worker 保留 1.18.12，false 細線
     const KEY_BG_FAIL = 'bgRibbonFail';             // 上次背景執行緒做法失敗的紀錄 { ver, at, why }：先用舊做法，過一陣子再試
-    const KEY_GL = 'glRibbon';                      // 色帶畫進地圖裡；false＝不碰 Google 的繪圖，疊在地圖上
+    const KEY_GL = 'webGLRibbonEnabled'; // [10.02] 舊版關閉 glRibbon 代表選擇外掛圖層，升級後預設改用 WebGL。
 
     const SCRIPT_VER = typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '';
 
-    /** 地圖色帶的畫法：'always'＝背景執行緒粗色帶、'line'＝舊做法（平常只換路線顏色）、'over'＝疊在地圖上 */
-    const getRibbonMode = () => !GM_getValue(KEY_GL, true) ? 'over' : GM_getValue(KEY_BG, 'always') ? 'always' : 'line';
+    function getRibbonMode() {
+        if (!GM_getValue(KEY_GL, true)) return 'off';
+        const mode = GM_getValue(KEY_BG, 'always');
+        return mode === 'worker' ? 'worker' : mode ? 'always' : 'line';
+    }
 
     function getSourceMode() {
         const v = GM_getValue(KEY_SOURCE_MODE, 'github');
@@ -271,10 +353,11 @@
     // 色帶、格子、圖例都從這裡取色，切換時不重算路線。
     const PALETTES = {
         // hour＝時間軸整點圓：取 Google 地標圖示的顏色（使用者截圖取色，2026-12-02）
-        k2: { name: 'K2 紫', hour: '#5f249f', fill: ['#ecddf8', '#c9a0eb', '#9d5cde', '#5f249f'],
-            out: ['#b57dea', '#944be2', '#6622af', '#320d5b'] },
-        m: { name: 'M 藍', hour: '#284774', fill: ['#dbe2f8', '#95b1eb', '#4a7dc6', '#284774'],
-            out: ['#6097ea', '#3d73bb', '#274c7f', '#0f2440'] },
+        // [15.01] 僅提高 K2 第四階的底色與外框亮度，保留時間軸與藍色色票。
+        k2: { name: 'K2 紫', hour: '#5f249f', fill: ['#ecddf8', '#c9a0eb', '#9d5cde', '#7638c7'],
+            out: ['#b57dea', '#944be2', '#6622af', '#4f1f91'] },
+        m: { name: 'M 藍', hour: '#155bcd', fill: ['#deedff', '#99c7ff', '#5099f4', '#1764db'],
+            out: ['#79b3ff', '#468de8', '#1c65d0', '#1248b1'] },
     };
     const PALETTE_DEFAULT = 'k2';
     // 查不到預報：比兩套最淺級都深的灰＋斜線（使用者選 N1＋斜線），格子跟色帶共用
@@ -300,7 +383,6 @@
         pal.fill.forEach((v, i) => root.style.setProperty(`--${PREFIX}-f${i}`, v));
         pal.out.forEach((v, i) => root.style.setProperty(`--${PREFIX}-o${i}`, v));
         root.style.setProperty(`--${PREFIX}-hour`, pal.hour || pal.fill[3]);
-        if (state.ribbon) state.ribbon.cache = null;
         drawRibbon();
     }
 
@@ -321,7 +403,6 @@
         sawSidebarToggle: false,    // 這次打開後看過 Google 左側面板的開關鈕（拿來當地標）
         capsule: null,              // 暫停膠囊
         layoutKey: '',              // 上次排面板時的「左側面板右緣｜視窗寬」
-        ribbon: null,               // 地圖色帶的狀態，見 ensureRibbon()// Google 左側面板是我們收起來的（關閉時才展開回去）
         lastSelected: null,         // { key, names }：左側面板收著時讀不到地點名稱，同一條路線沿用上次的
         signedUrl: '',              // Google 開頁面時那個帶 sig= 的路線網址（回應是加密的，見 armInterceptors）
         usedCaptureAt: 0,           // 這次畫面用的是哪一份路線資料（capturedDirections.at）
@@ -1758,7 +1839,7 @@
     /**
      * 金鑰設定面板。
      * 用業界慣例的密碼欄型式：輸入框右側嵌一顆眼睛按鈕、以細分隔線隔開，
-     * 預設遮蔽（type=password），按下才顯示明碼。
+     * 預設以圓點遮蔽，按下才顯示明碼。
      * 金鑰只存在 GM 儲存空間（使用者自己的瀏覽器），不會出現在腳本原始碼或 repo 裡。
      */
     function openSettings() {
@@ -1776,13 +1857,14 @@
         const box = document.createElement('div');
         box.className = PREFIX + '-modal';
 
-        const field = (labelText, hintHtml, value, name) => `
+        const field = (labelText, hintHtml) => `
 <label class="${PREFIX}-f">
   <span class="${PREFIX}-flabel">${labelText}</span>
   <span class="${PREFIX}-hint">${hintHtml}</span>
   <span class="${PREFIX}-inwrap">
-    <input type="password" name="${name}" value="${(value || '').replace(/"/g, '&quot;')}"
-           autocomplete="off" spellcheck="false">
+    <textarea rows="1" wrap="off" aria-label="氣象資料授權碼" autocomplete="off"
+        autocorrect="off" autocapitalize="none" spellcheck="false" data-1p-ignore data-lpignore="true"
+        data-bwignore placeholder="CWA-…"></textarea>
     <button type="button" class="${PREFIX}-eye" data-${PREFIX}-eye aria-label="顯示或隱藏內容">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
         <path class="${PREFIX}-eye-open" fill="currentColor"
@@ -1799,12 +1881,13 @@
         const curMode = getSourceMode(), curRibbon = getRibbonMode();
         // 配色選了就即時套用（預覽）；取消／Esc／點背景關掉時改回原本的
         const curPal = state.paletteKey || getPaletteKey();
+        const curShape = readCellStyle();
         box.innerHTML = `
 <div class="${PREFIX}-mtitle">設定</div>
 <label class="${PREFIX}-f">
   <span class="${PREFIX}-flabel">地圖色帶</span>
   <span class="${PREFIX}-hint">改了要重新整理頁面才會生效</span>
-  <select name="ribbonMode">${[['always', '粗色帶，一直顯示（推薦）'], ['line', '平常只換路線顏色，滑鼠在面板上才變粗'], ['over', '疊在地圖上（前兩種不正常時才用）']].map(([k, t]) => `
+  <select name="ribbonMode">${[['always', '原生路線著色，常駐粗色帶'], ['worker', '相容模式，背景粗色帶（1.18.12）'], ['line', '平常顯示細線，滑鼠在面板上才變粗'], ['off', '只顯示表格（關閉地圖色帶）']].map(([k, t]) => `
     <option value="${k}" ${k === curRibbon ? 'selected' : ''}>${t}</option>`).join('')}
   </select>
 </label>
@@ -1814,6 +1897,16 @@
     <label class="${PREFIX}-palopt"><input type="radio" name="palette" value="${k}" ${k === curPal ? 'checked' : ''}>
       ${pal.name}<span class="${PREFIX}-palbar">${pal.fill.map((f, i) =>
         `<i style="background:${f};box-shadow:inset 0 0 0 1px ${pal.out[i]}"></i>`).join('')}</span></label>`).join('')}
+  </div>
+</div>
+<div class="${PREFIX}-f" role="radiogroup" aria-label="表格降雨色塊">
+  <span class="${PREFIX}-flabel">表格降雨色塊</span>
+  <div class="${PREFIX}-pals">${[['c3','C3 柔邊圓點'],['c6','C6 柔邊方塊']].map(([key,title]) =>
+    `<label class="${PREFIX}-palopt ${PREFIX}-shapeopt" data-rr-shape="${key}">
+       <input type="radio" name="rrCellStyle" value="${key}" ${curShape === key ? 'checked' : ''}>
+       <span>${title}</span>
+       <span class="${PREFIX}-samples" aria-hidden="true">${[0,1,2,3].map(i => `<i class="${PREFIX}-l${i}"></i>`).join('')}</span>
+     </label>`).join('')}
   </div>
 </div>
 <label class="${PREFIX}-f">
@@ -1835,13 +1928,12 @@
 </div>
 ${field('API 授權碼',
     `於中央氣象署 <a href="https://opendata.cwa.gov.tw/" target="_blank" rel="noopener">opendata.cwa.gov.tw</a> ` +
-    `註冊帳號即可取得 API 授權碼<br>（格式為 <b>CWA-</b> 開頭）`,
-    cur.cwa, 'cwa')}
+    `註冊帳號即可取得 API 授權碼（格式為 <b>CWA-</b> 開頭）`)}
 <div class="${PREFIX}-danger-zone">
   <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" class="${PREFIX}-danger-icon">
     <path fill="currentColor" d="M12 3.2 1.6 21h20.8L12 3.2Zm0 4.4 7.6 12.2H4.4L12 7.6Zm-.9 4.4h1.8v4.4h-1.8v-4.4Zm0 5.6h1.8v1.8h-1.8v-1.8Z"/>
   </svg>
-  <div class="${PREFIX}-danger-text">授權碼只存在你自己的瀏覽器，不會上傳，也不會出現在腳本原始碼中。</div>
+  <div class="${PREFIX}-danger-text">授權碼儲存在本機瀏覽器。直連中央氣象署時會隨查詢送出。</div>
 </div>
 <div class="${PREFIX}-modal-warn" data-${PREFIX}-warn style="display:none"></div>
 <div class="${PREFIX}-mact">
@@ -1851,7 +1943,43 @@ ${field('API 授權碼',
 
         back.appendChild(box);
         document.body.appendChild(back);
-        box.querySelector('input[name="cwa"]')?.focus();
+        // 使用無 name 的單行文字區。隱藏時只在欄內放圓點，不將授權碼寫入 HTML。
+        const tokenBox = box.querySelector('textarea');
+        let draft = cur.cwa || '', visible = false, before = null;
+        const refreshToken = (a, b = a) => {
+            tokenBox.value = visible ? draft : '•'.repeat(draft.length);
+            tokenBox.setSelectionRange(a, b);
+        };
+        refreshToken(0);
+        tokenBox.addEventListener('keydown', e => {
+            if (e.key === 'Enter') e.preventDefault();
+            if (e.key !== 'Escape') e.stopPropagation();
+        });
+        tokenBox.addEventListener('beforeinput', e => {
+            if (e.inputType.startsWith('history') || e.inputType === 'insertLineBreak') {
+                e.preventDefault();
+                return;
+            }
+            before = [tokenBox.selectionStart, tokenBox.selectionEnd];
+        });
+        tokenBox.addEventListener('input', () => {
+            const raw = tokenBox.value, pos = tokenBox.selectionStart;
+            const clean = v => v.replace(/[\r\n•]/g, '');
+            if (visible) {
+                draft = clean(raw);
+                if (draft !== raw) refreshToken(clean(raw.slice(0,pos)).length);
+            } else {
+                // 以編輯後的游標和剩餘圓點數定位刪除、貼上與選取取代。
+                const head = raw.slice(0, pos), inserted = clean(head);
+                const start = Math.min(before?.[0] ?? pos, head.split('•').length - 1);
+                const end = Math.max(start, draft.length - (raw.length - pos));
+                draft = draft.slice(0,start) + inserted + draft.slice(end);
+                refreshToken(start + inserted.length);
+            }
+            before = null;
+        });
+        tokenBox.addEventListener('drop', e => e.preventDefault());
+        box.querySelector('select[name="ribbonMode"]').focus({preventScroll:true});
 
         const warnBox = box.querySelector(`[data-${PREFIX}-warn]`);
         const showWarn = msg => {
@@ -1862,16 +1990,19 @@ ${field('API 授權碼',
 
         const close = () => {
             back.remove();
+            previewCellStyle(curShape);
             if (state.paletteKey !== curPal) applyPalette(curPal);
         };
         box.querySelectorAll('input[name="palette"]').forEach(r =>
             r.addEventListener('change', () => applyPalette(r.value)));
 
+        box.querySelectorAll('input[name="rrCellStyle"]').forEach(r =>
+            r.addEventListener('change', () => previewCellStyle(r.value)));
         const selectEl = box.querySelector('select[name="sourceMode"]');
         let lastValidMode = curMode;
         selectEl.addEventListener('change', () => {
             if (selectEl.value === 'api') {
-                const key = box.querySelector('input[name="cwa"]').value.trim();
+                const key = draft.trim();
                 if (!CWA_KEY_PATTERN.test(key)) {
                     showWarn('選擇「直連 API」前，請先在下方填入正確格式的 API 授權碼（CWA-…）。');
                     selectEl.value = lastValidMode;
@@ -1885,22 +2016,24 @@ ${field('API 授權碼',
         box.addEventListener('click', ev => {
             const eye = ev.target.closest('[data-' + PREFIX + '-eye]');
             if (eye) {
-                const input = eye.parentElement.querySelector('input');
-                const show = input.type === 'password';
-                input.type = show ? 'text' : 'password';
+                const show = visible = !visible;
+                refreshToken(tokenBox.selectionStart, tokenBox.selectionEnd);
+                eye.setAttribute('aria-pressed', String(show));
+                eye.setAttribute('aria-label', show ? '隱藏授權碼' : '顯示授權碼');
                 eye.querySelector('.' + PREFIX + '-eye-open').style.display = show ? 'none' : '';
                 eye.querySelector('.' + PREFIX + '-eye-off').style.display = show ? '' : 'none';
                 return;
             }
             if (ev.target.closest('[data-' + PREFIX + '-cancel]')) { close(); return; }
             if (ev.target.closest('[data-' + PREFIX + '-save]')) {
-                const get = n => box.querySelector(`input[name="${n}"]`).value.trim();
-                const cwaValue = get('cwa');
+                const cwaValue = draft.trim();
+                if (cwaValue && !CWA_KEY_PATTERN.test(cwaValue)) {
+                    showWarn('請使用完整的 CWA- 授權碼，或清空欄位後儲存。');
+                    return;
+                }
                 const modeValue = selectEl.value;
-                if (modeValue === 'api' && !CWA_KEY_PATTERN.test(cwaValue)) {
-                    showWarn(cwaValue
-                        ? '授權碼格式不正確（應為 CWA- 開頭的完整格式），無法儲存。'
-                        : '已選擇「直連 API」，但尚未填入授權碼，無法儲存。');
+                if (modeValue === 'api' && !cwaValue) {
+                    showWarn('已選擇「直連 API」，但尚未填入授權碼，無法儲存。');
                     return;
                 }
                 const palValue = state.paletteKey;
@@ -1908,12 +2041,15 @@ ${field('API 授權碼',
                 GM_setValue(KEY_CWA, cwaValue);
                 GM_setValue(KEY_SOURCE_MODE, modeValue);
                 GM_setValue(KEY_PALETTE, palValue);
+                const shape = box.querySelector('input[name="rrCellStyle"]:checked').value;
+                GM_setValue(KEY_CELL_STYLE, shape);
+                previewCellStyle(shape);
                 const rib = box.querySelector('select[name="ribbonMode"]').value;
                 if (rib !== curRibbon) {
-                    GM_setValue(KEY_GL, rib !== 'over');
-                    if (rib !== 'over') GM_setValue(KEY_BG, rib === 'always' ? 'always' : false);
-                    if (rib === 'always') GM_setValue(KEY_BG_FAIL, null);      // 使用者自己選回來：不管上次失敗過，再試一次
-                    if (rib === 'over') { bgStop('已在設定關閉'); glBreak('已在設定關閉'); }   // 立刻疊在地圖上；攔截本身要重新整理才會拿掉
+                    GM_setValue(KEY_GL, rib !== 'off');
+                    if (rib !== 'off') GM_setValue(KEY_BG, rib === 'line' ? false : rib);
+                    if (rib === 'worker') GM_setValue(KEY_BG_FAIL, null);      // 使用者自己選回來：不管上次失敗過，再試一次
+                    if (rib === 'off') { bgStop('已在設定關閉'); glBreak('已在設定關閉'); }
                 }
                 back.remove();
                 log('設定已儲存');
@@ -1933,6 +2069,23 @@ ${field('API 授權碼',
     // 診斷做在腳本自己身上，不透過另一支腳本去讀 DOM 屬性——
     // 那樣多一層依賴，而那層依賴出過事（面板的探針被換掉，資料就沒人讀了）。
     GM_registerMenuCommand('複製上次定位診斷（debug）', () => {
+        // [15.04] 只在使用者複製時比對當下畫面與網址的比例。避免記錄完整路線。
+        try {
+            const cv=findMapCanvas(),box=state.view?.timeline && fitBounds(state.view.timeline);
+            const area=state.panel && cv && fitArea(cv);
+            if(area && box){
+                const m=fitMeasurement(box,cv),vp=readViewport(),goal=fitPlan(box,area);
+                const extent=Math.max(box.w/area.w,box.h/area.h);
+                writeDiag({step:'fit-now',area,goal:goal.zoom,fill:m?.fill,dx:m?.dx,dy:m?.dy,
+                    urlFill:vp ? extent*2**vp.zoom : null,usingFrame:cv===glr.fitFrame?.cv,
+                    native:!!nativeCam.view,projection:!!m,manual:(state.userMoves||0)!==state.fitSeq});
+            }
+        } catch(e){writeDiag({step:'fit-now',reason:'unavailable'});}
+        // 診斷只在使用者按複製時附加狀態，無授權碼，不對外送出。
+        writeDiag({step:'rain',version:SCRIPT_VER,worker:bgr.on,ready:bgr.ready,
+            painted:bgr.painted||0,lastMode:bgr.lastMode||'',pending:bgr.pending||0,
+            nativeThick:!!rt.nativeThick,patched:!!rt.patched,routeCounts:{...rt.why},routeError:rt.broken||'',
+            mainFrames:glr.frame,reason:bgr.why||glr.broken||state.routeMismatch||''});
         const logText = document.documentElement.getAttribute('data-' + PREFIX + '-log') || '';
         const lines = logText.trim().split('\n').filter(Boolean);
         const text = lines.length
@@ -1975,7 +2128,7 @@ ${field('API 授權碼',
 [data-${PREFIX}-btn][data-${PREFIX}-on="1"]{background:#e8f0fe;border-radius:8px}
 .${PREFIX}-modal-back{position:fixed;inset:0;background:rgba(32,33,36,.45);z-index:2147483100;
   display:flex;align-items:center;justify-content:center}
-.${PREFIX}-modal{background:#fff;border-radius:12px;padding:22px 24px;width:420px;max-width:92vw;
+.${PREFIX}-modal{background:#fff;border-radius:12px;padding:18px 24px 0;width:420px;max-width:92vw;box-sizing:border-box;max-height:94vh;scroll-padding-bottom:70px;overflow-y:auto;overscroll-behavior:contain;
   box-shadow:0 12px 40px rgba(0,0,0,.3);font-family:inherit;color:#202124}
 .${PREFIX}-mtitle{font-size:17px;font-weight:600;margin-bottom:16px}
 .${PREFIX}-f{display:block;margin-bottom:16px}
@@ -2000,12 +2153,12 @@ ${field('API 授權碼',
 .${PREFIX}-inwrap{display:flex;align-items:stretch;border:1px solid #dadce0;border-radius:8px;
   overflow:hidden;background:#fff}
 .${PREFIX}-inwrap:focus-within{border-color:#1a73e8;box-shadow:0 0 0 1px #1a73e8}
-.${PREFIX}-inwrap input{flex:1;border:0;outline:0;padding:9px 11px;font-size:13px;
+.${PREFIX}-inwrap textarea{resize:none;overflow:hidden;white-space:pre;line-height:18px;height:36px;box-sizing:border-box;flex:1;border:0;outline:0;padding:9px 11px;font-size:13px;
   font-family:"SF Mono",Consolas,monospace;background:transparent;color:#202124;min-width:0}
 .${PREFIX}-eye{border:0;border-left:1px solid #dadce0;background:transparent;cursor:pointer;
   padding:0 11px;color:#5f6368;display:flex;align-items:center}
 .${PREFIX}-eye:hover{background:#f1f3f4;color:#202124}
-.${PREFIX}-mact{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+.${PREFIX}-mact{display:flex;justify-content:flex-end;gap:8px;margin-top:12px;position:sticky;bottom:0;background:white;padding:10px 0 14px;z-index:1;border-top:1px solid #edf0f4}
 .${PREFIX}-mbtn{border:0;background:transparent;color:#1a73e8;font-size:13px;font-weight:600;
   padding:8px 16px;border-radius:6px;cursor:pointer;font-family:inherit}
 .${PREFIX}-mbtn:hover{background:#f1f3f4}
@@ -2015,10 +2168,24 @@ ${field('API 授權碼',
    掛在 document.body、fixed 定位，不進 Google 的渲染範圍（理由見 positionButton 的註解）。
    文字層次只用字級與顏色分，不用字重：很多預設字型沒有粗體，粗細差異看不出來。 */
 .${P}-panel{position:fixed;left:0;bottom:0;z-index:2147482000;background:#fff;
-  border-top:1px solid rgba(0,0,0,.10);border-right:1px solid rgba(0,0,0,.10);border-radius:0 8px 0 0;
+  border-top:1px solid rgba(0,0,0,.10);border-right:1px solid rgba(0,0,0,.10);border-radius:0 16px 0 0;
   box-shadow:0 -2px 10px rgba(0,0,0,.10);display:flex;flex-direction:column;box-sizing:border-box;
   font-family:"Google Sans Text",Roboto,"Noto Sans TC",Arial,sans-serif;color:#202124}
 .${P}-panel *{box-sizing:border-box}
+.${P}-panel.${P}-collapsed .${P}-title{height:100%;padding-block:0}
+.${P}-panel .${P}-title{line-height:20px}
+.${P}-panel .${P}-tb{background:#f0f5ff;border-color:transparent;color:#185abc}
+.${P}-panel .${P}-tb:hover{background:#dce9ff}
+.${P}-panel .${P}-tb:last-child{background:transparent;border-color:#dadce0;color:#3c4043}
+.${P}-panel .${P}-tb:last-child:hover{background:#f1f3f4}
+.${P}-head,.${P}-head *{cursor:default!important;user-select:none;-webkit-user-select:none}
+.${P}-marks{background:linear-gradient(#fff 0 51%,#f5f8fc 51% 94%,#fff 94%)}
+.${P}-marks:hover{background:linear-gradient(#fff 0 51%,#eaf2ff 51% 94%,#fff 94%)}
+.${P}-timehint{position:absolute;left:12px;top:${AXIS_Y_PX-11}px;font-size:12px;line-height:24px;
+ padding:0 7px;border-radius:12px;background:#e8f0fe;color:#174ea6;white-space:nowrap}
+.${P}-prog:not(:empty):not(.${P}-done) + .${P}-timehint{display:none}
+.${P}-head .${P}-hov{background:rgba(26,115,232,.08)}
+.${P}-title .${P}-sel{color:#174ea6}
 .${P}-grip{position:absolute;top:0;left:0;right:0;height:8px;cursor:ns-resize;z-index:5;touch-action:none}
 .${P}-grip::after{content:"";position:absolute;left:50%;top:3px;width:32px;height:4px;margin-left:-16px;
   border-radius:2px;background:#dadce0}
@@ -2055,11 +2222,42 @@ ${field('API 授權碼',
   align-items:center;justify-content:center}
 .${P}-cap .${P}-s{color:#5f6368}
 /* overflow-anchor:none：內容一變動瀏覽器就會自己調捲動位置，地名陸續補上時會亂跳 */
-.${P}-scroll{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none}
-.${P}-inner{position:relative}
+/* [17.01] 只有時間軸以下是原生捲動區。瀏覽器的邊界回彈只作用於表身與頁尾。 */
+.rr-scroll{position:absolute;inset:0;overflow:clip}
+.rr-scroll .rr-head{position:relative;top:auto;overflow:clip}
+.rr-flow{position:absolute;inset:${HEAD_H_PX}px 0 0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scroll-behavior:auto}
+.rr-flow::after{display:block;content:"";height:var(--rr-travel,0px)}
+.rr-inner{position:sticky;top:0;height:100%;overflow:clip;min-width:100%}
+.rr-inner .rr-foot{position:sticky;left:0;width:var(--rr-page-width,100%);height:100%;z-index:6;pointer-events:none}
+.rr-foot .rr-station-arrow{pointer-events:auto}
+.rr-inner .rr-rows{position:absolute;left:0;width:100%;top:calc(0px - var(--rr-shift,0px));clip-path:inset(var(--rr-shift,0px) -8px calc(100% - var(--rr-shift,0px) - var(--rr-window)) -8px)}
+.rr-inner .rr-cbr{top:var(--rr-shift,0px);height:var(--rr-window)!important}
+.rr-body .rr-station-arrow{position:absolute;z-index:8;display:flex;align-items:center;justify-content:space-between;
+ left:10px;width:122px;height:24px;gap:6px;color:#185abc;background:#e8f0fe;border:0;padding:0 8px;cursor:pointer;
+ font:500 12px/20px Arial,"Noto Sans TC",sans-serif;border-radius:12px;white-space:nowrap;appearance:none}
+.rr-body .rr-station-arrow[hidden],.rr-body .rr-end[hidden],.rr-body .rr-tail[hidden]{display:none}
+.rr-body .rr-station-arrow:hover{background:#d6e7ff}
+.rr-body .rr-station-arrow:focus-visible{outline:2px solid #1a73e8;outline-offset:-2px}
+.rr-body .rr-station-arrow::after{content:"";width:6px;height:6px;margin-right:2px;box-sizing:content-box;
+ border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:translateY(-2px) rotate(45deg)}
+.rr-body .rr-station-up{top:${AXIS_Y_PX-11}px}
+.rr-body .rr-station-up::after{transform:translateY(2px) rotate(225deg)}
+.rr-body .rr-station-down{bottom:5px}
+.rr-body .rr-station-center,.rr-body .rr-end{position:absolute;left:${LABEL_FACE_PX}px;right:var(--rr-right,0px);
+ bottom:1px;width:auto;margin:0;height:24px;line-height:24px;justify-content:center;text-align:center;background:none;
+ color:#61718a;font-size:11px}
+.rr-body .rr-station-center:hover{background:none;color:#185abc;text-decoration:underline}
+.rr-body .rr-station-center::after{width:5px;height:5px}
+/* [16.02] 框尾在水平捲軸上方，三角形不攔截點擊。 */
+.rr-body .rr-tail{position:absolute;z-index:5;pointer-events:none;width:0;height:0;
+ border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #202124}
+.rr-body .rr-tail-blue{border-top-color:#1a73e8}
+.rr-panel .rr-timehint{left:10px;padding:0 8px}
+.rr-panel .rr-sumlab,.rr-panel .rr-prog{left:18px}
+.rr-panel .rr-lab{padding-left:18px;padding-right:6px}
 .${P}-head{position:sticky;top:0;z-index:4;height:${HEAD_H_PX}px;background:#fff;display:flex}
 /* 標頭左側那格：sticky 疊在標頭的 sticky 裡，橫捲時也留在左邊 */
-.${P}-corner{position:sticky;left:0;z-index:3;width:${LABEL_W_PX}px;flex:0 0 ${LABEL_W_PX}px;height:100%;
+.${P}-corner{position:sticky;left:0;z-index:3;width:${LABEL_FACE_PX}px;flex:0 0 ${LABEL_FACE_PX}px;height:100%;
   background:#fff;padding:0 8px 0 16px}
 .${P}-sumlab{position:absolute;left:16px;top:${Math.floor(SUM_Y_PX + (SUM_H_PX - 16) / 2)}px;height:16px;line-height:16px;
   font-size:11px;color:#80868b}
@@ -2078,10 +2276,15 @@ ${field('API 授權碼',
   height:${QUARTER_DOT_PX}px;border-radius:50%;background:#bdc1c6}
 .${P}-pin{position:absolute;top:${PIN_Y_PX}px;width:${CELL_PX}px;height:8px;display:none;pointer-events:none}
 .${P}-pin svg{display:block}
-.${P}-rows{position:relative}
+/* 固定標頭、表身分層，垂直捲動時表身欄框不會穿透標頭。 */
+.${P}-rows{position:relative;isolation:isolate;z-index:0}
+.${P}-rows .${P}-lab{z-index:6}
+.${P}-head .${P}-corner{z-index:6}
+.${P}-pin{z-index:5}
+.${P}-head .${P}-pin svg{width:12px;height:8px;margin-left:-.5px}
 .${P}-row{display:flex;height:${ROW_PITCH_PX}px}
-.${P}-lab{position:sticky;left:0;z-index:2;width:${LABEL_W_PX}px;flex:0 0 ${LABEL_W_PX}px;height:${ROW_PITCH_PX}px;
-  padding:0 8px 0 16px;display:flex;align-items:center;gap:4px;background:#fff}
+.${P}-lab{position:sticky;left:0;z-index:2;width:${LABEL_FACE_PX}px;flex:0 0 ${LABEL_FACE_PX}px;height:${ROW_PITCH_PX}px;
+  margin-right:${LABEL_GUTTER_PX}px;padding:0 ${8-LABEL_GUTTER_PX}px 0 16px;display:flex;align-items:center;gap:4px;background:#fff}
 .${P}-lab.${P}-hl{background:#e8f0fe}
 .${P}-p{font-size:12px;color:#3c4043;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 0;min-width:0}
 .${P}-m{font-size:11px;color:#80868b;flex:0 0 ${LABEL_TIME_W_PX}px;text-align:right;white-space:nowrap;
@@ -2092,11 +2295,11 @@ ${field('API 授權碼',
    樣式是細邊＋往外的光暈（使用者看比較頁定的，粗框太雜）；兩段接縫處用 clip-path 切掉光暈，
    否則接縫會多出一道橫向的光 */
 .${P}-cbh,.${P}-cbr{position:absolute;width:${CELL_PX + COLBOX_PAD_PX * 2}px;box-sizing:border-box;
-  border:1px solid #202124;box-shadow:0 0 8px 2px rgba(32,33,36,.6);pointer-events:none;display:none;z-index:3}
-.${P}-cbh{top:${SUM_Y_PX - COLBOX_TOP_GAP_PX}px;bottom:0;border-bottom:0;border-radius:3px 3px 0 0;
+  border:1px solid #202124;box-shadow:0 1px 5px 1px rgba(32,33,36,.32);pointer-events:none;display:none;z-index:3}
+.${P}-cbh{top:${SUM_Y_PX - COLBOX_TOP_GAP_PX}px;bottom:0;border-bottom:0;border-radius:4px 4px 0 0;
   clip-path:inset(-12px -12px 0 -12px)}
-.${P}-cbr{top:0;border-top:0;border-radius:0 0 3px 3px;clip-path:inset(0 -12px -12px -12px)}
-.${P}-cbh.${P}-hov,.${P}-cbr.${P}-hov{border-color:#1a73e8;box-shadow:0 0 8px 2px rgba(26,115,232,.6);z-index:4}
+.${P}-cbr{top:0;border-top:0;border-radius:0 0 4px 4px;clip-path:inset(0 -12px -12px -12px)}
+.${P}-cbh.${P}-hov,.${P}-cbr.${P}-hov{border-color:#1a73e8;box-shadow:0 1px 5px 1px rgba(26,115,232,.32);z-index:4}
 .${P}-end{margin-left:${LABEL_W_PX}px;height:${END_ROW_H_PX}px;line-height:${END_ROW_H_PX}px;
   text-align:center;font-size:11px;color:#9aa0a6}
 .${P}-msg{padding:12px 16px;font-size:13px;color:#3c4043;line-height:1.7;white-space:pre-wrap}
@@ -2119,16 +2322,85 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
 :root{${currentPalette().fill.map((v, i) => `--${P}-f${i}:${v};--${P}-o${i}:${currentPalette().out[i]}`).join(';')};--${P}-hour:${currentPalette().hour}}
 [class].${P}-na{background:${RAIN_NA_COLOR} ${RAIN_NA_STRIPES};box-shadow:none}
 /* 設定裡的「色帶配色」：兩個選項各附四級小色條 */
-.${PREFIX}-pals{display:flex;gap:8px}
+.${PREFIX}-pals{display:flex;flex-wrap:wrap;gap:8px}
+.${PREFIX}-pals .${PREFIX}-palopt{min-width:138px}
+.${PREFIX}-pals .${PREFIX}-shapeopt{display:grid;grid-template-columns:auto 1fr;gap:6px 8px}
+/* [6.01] 樣本和格子共用尺寸與間距。 */
+.${PREFIX}-samples{display:flex;gap:${COL_PITCH_PX-CELL_PX}px;grid-column:2}
+.${PREFIX}-samples i{width:${CELL_PX}px;height:${CELL_PX}px;display:block}
+/* 只柔化有資料的摘要格、表格與選項樣本，無資料仍用原本的斜線。 */
+[data-rr-shape="c3"] :is(.${P}-sum,.${P}-c,.${P}-samples i):not(.${P}-na){
+  mask-image:radial-gradient(circle closest-side,#000 70%,transparent 100%)}
+[data-rr-shape="c6"] :is(.${P}-sum,.${P}-c,.${P}-samples i):not(.${P}-na){
+  border-radius:18%;
+  mask-image:linear-gradient(to right,transparent,#000 19.5% 80.5%,transparent),
+             linear-gradient(to bottom,transparent,#000 19.5% 80.5%,transparent);
+  mask-composite:intersect}
 .${PREFIX}-palopt{flex:1 1 0;display:flex;align-items:center;gap:8px;border:1px solid #dadce0;border-radius:8px;
   padding:8px 10px;cursor:pointer;font-size:14px;color:#3c4043}
 .${PREFIX}-palopt:has(input:checked){border-color:#1a73e8;background:#e8f0fe}
 .${PREFIX}-palopt input{margin:0}
 .${PREFIX}-palbar{display:inline-flex;gap:1px;margin-left:auto}
 .${PREFIX}-palbar i{width:12px;height:12px;border-radius:2px;display:inline-block}
+/* [6.06] 地名整列皆可點，黑線只標示下方間隙。藍色標記表示已安排休息。 */
+/* [7.01] 標題組內沒有 flex gap。左內距 16 + 預留區 124 對齊第 1 格。
+   摘要連同右側間距超過預留區才會推開名稱，縮小標題其他間距不影響定位。 */
+.rr-brand{display:flex;align-items:center;flex:none}
+.rr-rest-slot{display:flex;align-items:center;box-sizing:border-box;margin-left:-6px;min-width:${LABEL_W_PX - 10}px;padding-right:10px;flex:none}
+/* [8.01] 清除瀏覽器按鈕的預設內距與字型。摘要、標題、時間及雨量共用 20px 行高。 */
+.rr-panel .rr-title :is(.rr-brand,.rr-rest-slot,.rr-name,.rr-sel,.rr-max,.rr-rest-summary){
+  align-items:center;line-height:20px;font-family:inherit}
+.rr-panel .rr-title :is(.rr-name,.rr-sel){display:inline-flex}
+.rr-rest-summary{position:static;white-space:nowrap;flex:none;appearance:none;display:inline-flex;
+ justify-content:space-between;gap:6px;height:24px;min-width:120px;min-height:0;margin:0;
+ background:#edf4ff;border:0;border-radius:14px;padding:0 7px;color:#185abc;font-size:12px;font-weight:500;cursor:pointer}
+/* 中文 12、16px 字面中心比 14px 時間列高約 1px，只校正文字，保留膠囊中心。 */
+/* [16.04] 文字與站名共用左緣，右側加號中心與翻頁箭頭對齊。 */
+.rr-panel .rr-title .rr-rest-summary{padding:2px 2px 0 8px;background:#e8f0fe}
+.rr-rest-summary .rr-add{position:relative;top:-1px;margin-right:4px;width:12px;height:12px;
+ background:linear-gradient(currentColor,currentColor) center/10px 1.5px no-repeat,
+ linear-gradient(currentColor,currentColor) center/1.5px 10px no-repeat}
+.rr-panel .rr-title .rr-rest-summary:hover{background:#d5e6ff}
+.rr-panel .rr-title .rr-name{position:relative;top:1px}
+.rr-rest-summary:hover{background:#d5e6ff}
+.rr-rest-summary[hidden]{display:none}
+.rr-panel.rr-title-scroll .rr-title{overflow-x:auto;scrollbar-width:thin}
+.rr-lab[data-stop]{cursor:pointer}
+/* [8.02] 兩種符號共用地名前 16px 的中心。用背景畫線，避免字型與筆畫寬度影響定位。 */
+.rr-lab[data-stop]::before{position:absolute;content:"";left:0;top:0;width:18px;height:100%;
+ pointer-events:none;background-repeat:no-repeat}
+.rr-lab.rr-rest-on::before{background-image:linear-gradient(#1967d2,#1967d2),linear-gradient(#1967d2,#1967d2);
+ background-size:2px 8px;background-position:calc(50% - 2px) center,calc(50% + 2px) center}
+.rr-lab.rr-rest-on{background:#e9f2ff}
+.rr-lab.rr-rest-on .rr-m{color:#1559c5}
+.rr-lab[data-stop]:is(:hover,:focus-visible){background:#eef3f8;outline:none;box-shadow:inset 0 -1px #202124}
+.rr-lab[data-stop]:is(:hover,:focus-visible)::before{
+ background-image:linear-gradient(#202124,#202124),linear-gradient(#202124,#202124);
+ background-size:8px 2px,2px 8px;background-position:center}
+.rr-rest-dialog{margin:auto;position:fixed;inset:0;width:min(372px,92vw);max-height:90vh;overflow:auto;padding:0;border:0;
+ box-sizing:border-box;border-radius:20px;box-shadow:0 8px 38px #20212440;background:white;color:#202124;
+ font:14px/1.5 "Google Sans Text",Roboto,"Noto Sans TC",Arial,sans-serif}
+.rr-rest-dialog::backdrop{background:rgba(32,33,36,.35)}
+.rr-rest-dialog form{padding:22px;margin:0}
+.rr-rest-dialog h2{font-weight:600;line-height:1.4;font-size:19px;margin:0 0 15px}
+.rr-rest-dialog label{display:block;font-size:13px;font-weight:500}
+.rr-rest-dialog input,.rr-rest-dialog select{display:block;margin:5px 0 0;padding:8px 10px;font:inherit;font-size:14px;
+ border:1px solid #c5cbd4;border-radius:8px;color:#202124;background:white;box-sizing:border-box;width:100%;height:40px}
+.rr-rest-dialog :is(input,select,button):focus-visible{outline:2px solid #1967d2;outline-offset:1px}
+.rr-rest-leg,.rr-rest-dialog p{color:#5f6368;font-size:12px;margin:7px 0 16px;overflow-wrap:anywhere}
+.rr-rest-quick,.rr-rest-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+.rr-rest-dialog button{border-radius:20px;background:white;color:#185abc;cursor:pointer;
+ border:1px solid #dadce0;padding:7px 13px;font:inherit;font-size:13px}
+.rr-rest-quick button{flex:1}
+.rr-rest-dialog button:hover,.rr-rest-dialog button[aria-pressed=true]{background:#e8f0fe;border-color:#8ab4f8}
+.rr-rest-preview{margin:16px 0 9px;border-radius:12px;background:#eef5ff;color:#174ea6;padding:10px 14px;white-space:pre-line;font-variant-numeric:tabular-nums}
+.rr-rest-actions{justify-content:flex-end}
+.rr-rest-actions button[type=submit]{background:#1967d2;border-color:#1967d2;color:white}
+.rr-rest-actions button[data-remove]{color:#b3261e;margin-right:auto;border-color:transparent;padding-inline:4px}
 .${PREFIX}-tip{position:fixed;z-index:2147483000;pointer-events:none;display:none;background:#202124;
   color:#fff;border-radius:8px;padding:9px 12px;font-size:12px;line-height:1.6;
   box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:300px}
+.rr-tip.rr-stop-tip{max-width:min(310px,86vw);white-space:pre-line;overflow-wrap:anywhere;line-height:1.7;box-sizing:border-box}
 .${PREFIX}-tip .${PREFIX}-k{color:#9aa0a6;display:inline-block;min-width:60px}
 .${PREFIX}-ttl{font-size:14px;color:#fff;line-height:1.35;margin-bottom:2px}
 /* 標籤放在名稱左側，字級與名稱相同（14px）——同級才夠醒目 */
@@ -2467,6 +2739,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const P = PREFIX;
         const panel = document.createElement('div');
         panel.id = P + '-panel';
+        panel.dataset.rrShape = readCellStyle();
         panel.className = P + '-panel';
         // 滑鼠在面板上 → 地圖上的路線改畫粗色帶（光暈＋掃描線）；離開 → 只換色（地圖移動中一律只換色，見 markMapMoving）
         panel.addEventListener('pointerenter', () => { rt.hover = true; updateEmph(); });
@@ -2474,7 +2747,8 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         panel.innerHTML =
             `<div class="${P}-grip" title="拖拉調整高度"></div>` +
             `<div class="${P}-title">` +
-            `<span class="${P}-name">${BUTTON_LABEL}</span>` +
+            `<div class="rr-brand"><div class="rr-rest-slot"><button type="button" class="rr-rest-summary" data-rr-act="rest" aria-haspopup="dialog" hidden></button></div>` +
+            `<span class="${P}-name">${BUTTON_LABEL}</span></div>` +
             `<span class="${P}-sel"></span>` +
             `<span class="${P}-max"></span>` +
             `<span class="${P}-sp"></span>` +
@@ -2490,7 +2764,12 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             const b = ev.target.closest('[data-' + P + '-act]');
             if (!b) return;
             const act = b.getAttribute('data-' + P + '-act');
-            if (act === 'close') deactivate();
+            // [7.02] 摘要已移出表格。按鈕每次取目前視圖，避免換路線後開到舊資料。
+            if (act === 'rest') {
+                const v = state.view;
+                if (v) openRest(v, v.stops.keys().next().value ?? 0);
+            }
+            else if (act === 'close') deactivate();
             else if (act === 'collapse') setCollapsed(!isCollapsed());
             else if (act === 'settings') openSettings();
             else if (act === 'info') toggleInfo();
@@ -2523,6 +2802,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     function applyCollapsed() {
         if (!state.panel) return;
         const on = isCollapsed();
+        if (on && state.view && state.view.clearPreview) state.view.clearPreview();
         state.panel.classList.toggle(PREFIX + '-collapsed', on);
         const b = state.panel.querySelector('[data-' + PREFIX + '-act="collapse"]');
         if (b) b.textContent = on ? '展開' : '收合';
@@ -2542,7 +2822,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const full = contentHeight();
         const v = state.view;
         const minRows = v ? Math.min(PANEL_MIN_ROWS, v.nodes.length) : PANEL_MIN_ROWS;
-        const min = Math.min(full, PANEL_TITLE_H_PX + HEAD_H_PX + minRows * ROW_PITCH_PX);
+        const min = Math.min(full, PANEL_TITLE_H_PX + HEAD_H_PX + minRows * ROW_PITCH_PX + END_ROW_H_PX + GRID_BOTTOM_PAD_PX + (v?.scrollbarH || 0));
         const max = Math.max(min, Math.min(full, innerHeight - PANEL_MAP_MIN_PX));
         return { min, max };
     }
@@ -2554,7 +2834,14 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         // Google 左側面板開著（使用者自己按展開、或點了地點）：左緣讓到它的開關鈕右邊
         const left = sidebarRightEdge();
         panel.style.left = left + 'px';
-        panel.style.width = Math.max(0, innerWidth - PANEL_RIGHT_GAP_PX - left) + 'px';
+        const available = Math.max(0, innerWidth - PANEL_RIGHT_GAP_PX - left);
+        const v = state.view;
+        const sizeWidth = () => {
+            if (v && !isCollapsed()) v.barW = v.flow.offsetWidth - v.flow.clientWidth;
+            const width = v ? Math.min(available, v.innerW + (v.barW || 0) + 1) : available;
+            panel.style.width = width + 'px';
+        };
+        sizeWidth();
         fitTitle();
         if (panel.classList.contains(PREFIX + '-dragging')) return;   // 拖拉中由 bindGrip 自己設高度
         if (isCollapsed()) { panel.style.height = PANEL_TITLE_H_PX + 'px'; return; }
@@ -2563,6 +2850,14 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const { min, max } = heightBounds();
         const want = GM_getValue(KEY_PANEL_HEIGHT, PANEL_DEFAULT_H_PX);
         panel.style.height = Math.round(Math.max(min, Math.min(max, want))) + 'px';
+        sizeWidth();
+        const bar = v.flow.offsetHeight - v.flow.clientHeight;
+        if (bar !== v.scrollbarH) {
+            v.scrollbarH = bar;
+            const bounds = heightBounds();
+            panel.style.height = Math.round(Math.max(bounds.min, Math.min(bounds.max, want))) + 'px';
+            sizeWidth();
+        }
     }
 
     /** Google 左側面板開著時它的右緣（開關鈕右邊再空一點）；收著時回 0 */
@@ -2584,11 +2879,13 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const title = panel && panel.querySelector('.' + PREFIX + '-title');
         if (!title) return;
         const steps = [PREFIX + '-nomax', PREFIX + '-tight', PREFIX + '-nosel'];
-        panel.classList.remove(...steps);
+        panel.classList.remove(...steps, 'rr-title-scroll');
         for (const cls of steps) {
             if (title.scrollWidth <= title.clientWidth) break;
             panel.classList.add(cls);
         }
+        // 極窄時仍讓使用者捲到最右邊的設定及關閉按鈕。
+        panel.classList.toggle('rr-title-scroll', title.scrollWidth > title.clientWidth);
     }
 
     function bindGrip(panel) {
@@ -2613,6 +2910,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 panel.classList.remove(PREFIX + '-dragging');
                 // 拖到底（整張都放得下）就記成「放得下就全放」，下次換一條更長的路線也是滿的
                 GM_setValue(KEY_PANEL_HEIGHT, h >= max ? 99999 : h);
+                layoutPanel();
             };
             grip.addEventListener('pointermove', move);
             grip.addEventListener('pointerup', up);
@@ -2627,8 +2925,10 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         if (state.panel) state.panel.remove();
         state.panel = null;
         state.body = null;
+        state.view?.disposeRest?.();
         state.view = null;
         hideTip();
+        rt.hover = false;
         removeRibbon();
         if (state.capsule) { state.capsule.remove(); state.capsule = null; }
         restoreGoogleSidebar();
@@ -2657,6 +2957,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         state.view = null;
         state.active = true;
         state.needFit = true;
+        state.fitSeq=state.userMoves || 0; // [11.04] 載入預報期間已經接管地圖，就不再自動取景。
         layoutPanel();
         const btn = document.querySelector('[data-' + PREFIX + '-btn]');
         if (btn) btn.setAttribute('data-' + PREFIX + '-on', '1');
@@ -2665,6 +2966,11 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     }
 
     function clearBody(wrap) {
+        if (wrap === state.body) {
+            state.view?.disposeRest?.();
+            const summary = state.panel?.querySelector('.rr-rest-summary');
+            if (summary) summary.hidden = true;
+        }
         wrap.innerHTML = '';
         if (wrap === state.body) { state.view = null; hideTip(); layoutPanel(); }
     }
@@ -2859,7 +3165,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             '／總列數', nodes.length);
         clearBody(wrap);
         render(wrap, {
-            nodes, departures, forecast, totalSec, timeline,
+            horizonMs: +horizonEnd, nodes, departures, forecast, totalSec, timeline,
             meta: {
                 matchNote,
                 timeBasis: alt.timeBasis,
@@ -2889,6 +3195,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         fillPlaceNames(nodes, (done, total) => {
             if (!view || state.view !== view) return;          // 已經重算過，這批是舊的
             refreshRowLabels(view);
+            syncRestLabels(view);
             if (!prog || !prog.isConnected) return;
             prog.textContent = `地名 ${done}／${total}`;
             if (done >= total) {
@@ -2958,10 +3265,10 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     }
 
     /** 地點欄右側的時間：起點寫「出發」、終點寫「抵達」，中間寫出發後幾分 */
-    function nodeTimeLabel(n) {
+    function nodeTimeLabel(n, at = n.sec) {
         if (n.kind === 'origin') return KIND_LABEL.origin;
         if (n.kind === 'destination') return KIND_LABEL.destination;
-        return '+' + Math.round(n.sec / 60) + '分';
+        return '+' + Math.round(at / 60) + '分';
     }
 
     function refreshRowLabels(view) {
@@ -2972,33 +3279,170 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         });
     }
 
-    function render(wrap, data) {
-        const P = PREFIX;
-        const { nodes, departures, forecast, totalSec, timeline, meta } = data;
-        const cols = departures.length;
-        const colX = ci => LABEL_W_PX + ci * COL_PITCH_PX;       // 第 ci 欄色塊的左緣
-
-        // 先算好每一格的級數，互動時只查表
-        const cells = nodes.map(n => departures.map(d =>
-            rainOf(lookupForecast(forecast, n.county, n.town, d.getTime() + n.sec * 1000))));
-        // 每欄「沿路最濕」：提高級數之後最濕的那一格（同級取機率較高的）
-        const wettest = departures.map((_, ci) => {
-            let best = null, bestRow = -1;
-            cells.forEach((row, ri) => {
+    // [6.02] 同一頁面依路線和節點序列保存休息，不寫入網址、GM 或 Google。
+    // 節點座標或順序變動時不套用舊的列索引。地名非同步補齊不影響身分。
+    const restPlans = new Map();
+    function restKey(data) {
+        return JSON.stringify([state.lastRouteKey, data.meta.mode?.mode, data.meta.routeDistanceMeters,
+            data.nodes.map(n => [n.kind, n.lat, n.lon, n.county, n.town])]);
+    }
+    function restClock(dep, sec) {
+        const t = new Date(+dep + sec * 1000);
+        const date = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+        const days = (date(t) - date(dep)) / 86400000;
+        return (days === 1 ? '翌日 ' : days > 1 ? '+' + days + '天 ' : '') + clockOf(t);
+    }
+    // [6.03] 休息記在上方節點抵達之後。每次從原始秒數重算，避免編輯時重複累加。
+    // 不修改 n.sec 或 timeline，否則地圖上各路段歸屬和道路名稱都可能移位。
+    function restSchedule(data, stops) {
+        const {nodes, departures, forecast} = data;
+        let minutes = 0;
+        const arrivalSec = nodes.map((n,i) => {
+            const at = n.sec + minutes * 60;
+            minutes += stops.get(i) || 0;
+            return at;
+        });
+        const totalSec = data.totalSec + minutes * 60;
+        // 保留全部出發欄和鎖定欄。超過預報時限的格子用無資料表示。
+        const cells = nodes.map((n,i) => departures.map(d => {
+            const at = +d + arrivalSec[i] * 1000;
+            return at > data.horizonMs ? null : rainOf(lookupForecast(forecast,n.county,n.town,at));
+        }));
+        const wettest = departures.map((_,ci) => {
+            let best = null, bestRow = -1, missing = false;
+            cells.forEach((row,ri) => {
                 const c = row[ci];
+                if (!c) missing = true;
                 if (c && (!best || c.eff > best.eff || (c.eff === best.eff && c.pop > best.pop))) {
                     best = c; bestRow = ri;
                 }
             });
-            return { rain: best, row: bestRow };
+            return {rain: best, row: bestRow, missing};
         });
+        return {arrivalSec, totalSec, cells, wettest, minutes};
+    }
+
+    // [6.04] 只換時間和雨量，保留原列、捲動位置、背景查地名與鎖定時段。
+    function syncRestLabels(v) {
+        const summary = state.panel.querySelector('.rr-rest-summary');
+        summary.textContent = v.minutes ? '休息 ' + v.stops.size + ' 站' : '安排休息';
+        const trailing=document.createElement('span');
+        if(v.minutes) trailing.textContent=v.minutes+'分';
+        else {trailing.className='rr-add';trailing.setAttribute('aria-hidden','true');}
+        summary.append(trailing);
+        summary.hidden = v.nodes.length < 2;
+        v.rowEls.forEach((row,i) => {
+            const lab = row.firstElementChild, m = v.stops.get(i);
+            lab.querySelector('.rr-m').textContent = nodeTimeLabel(v.nodes[i],v.arrivalSec[i]);
+            if (i === v.nodes.length-1) return;
+            const text = nodeTitle(v.nodes[i]).title + (m ? ' 後休息 ' + m + ' 分鐘，點選修改' : ' 後加入休息');
+            lab.querySelector('.rr-p').removeAttribute('title'); // 改由自訂提示顯示，避免雙重提示
+            lab.setAttribute('aria-label',text);
+            lab.classList.toggle('rr-rest-on',!!m);
+        });
+    }
+    function commitRest(v, stops) {
+        if (v !== state.view) return;
+        const next = restSchedule(v.data,stops);
+        if (stops.size) restPlans.set(v.restKey,stops);
+        else restPlans.delete(v.restKey);
+        Object.assign(v, next, {stops});
+        v.rowEls.forEach((row,i) => {
+            next.cells[i].forEach((c,j) => {
+                const el = row.children[j+1], cls = 'rr-c ' + levelClass(c);
+                if (el.className !== cls) el.className = cls;
+            });
+        });
+        v.scroll.querySelectorAll('.rr-sum').forEach((el,j) => el.className = 'rr-sum ' + levelClass(next.wettest[j].rain));
+        syncRestLabels(v);
+        fillInfo(v);
+        updateShownColumn();
+    }
+    // [6.05] 左欄下緣代表「在這一站之後」，不改動 Google 路線與行車時間。
+    function openRest(v,index) {
+        if (v !== state.view || v.nodes.length < 2 || v.restDialog) return;
+        v.clearPreview();
+        const dep = v.departures[shownColumn(v)];
+        const dlg = document.createElement('dialog');
+        dlg.className = 'rr-rest-dialog';
+        dlg.setAttribute('aria-labelledby','rr-rest-title');
+        dlg.innerHTML = `<form method="dialog">
+          <h2 id="rr-rest-title">安排途中休息</h2>
+          <label>抵達哪一站後休息<select aria-label="休息地點"></select></label>
+          <div class="rr-rest-leg"></div>
+          <label>休息時間（分鐘）<input type="number" min="1" step="1" required autocomplete="off" inputmode="numeric"></label>
+          <div class="rr-rest-quick">${[15,30,60].map(m=>`<button type="button" data-min="${m}">${m} 分</button>`).join('')}</div>
+          <div class="rr-rest-preview" aria-live="polite"></div>
+          <p>只調整本頁的時間與降雨預估，不會修改 Google 地圖的導航。</p>
+          <div class="rr-rest-actions"><button type="button" data-remove>移除這段</button>
+          <button type="button" data-cancel>取消</button><button type="submit">套用</button></div>
+        </form>`;
+        const form = dlg.querySelector('form'), pick = form.querySelector('select'), input = form.querySelector('input');
+        const previewEl = form.querySelector('.rr-rest-preview'), remove = form.querySelector('[data-remove]');
+        const name = i => nodeTitle(v.nodes[i]).title;
+        v.nodes.slice(0,-1).forEach((n,i) => {
+            const opt = document.createElement('option');
+            opt.value = i;
+            opt.textContent = (i+1) + ' · ' + name(i) + (v.stops.has(i) ? '（休 ' + v.stops.get(i) + ' 分）' : '');
+            pick.append(opt);
+        });
+        pick.value = String(index);
+        const update = () => {
+            const i = +pick.value, m = input.valueAsNumber, old = v.stops.get(i) || 0;
+            form.querySelectorAll('[data-min]').forEach(b => b.setAttribute('aria-pressed',String(+b.dataset.min === m)));
+            if (!input.validity.valid) { previewEl.textContent = '請輸入 1 到 ' + input.max + ' 之間的整數分鐘。'; return; }
+            const delta = (m-old)*60, end = v.totalSec+delta;
+            previewEl.textContent = clockOf(dep) + ' 出發　→　' + restClock(dep,end) + ' 抵達\n' +
+                '全程休息 ' + (v.minutes+m-old) + ' 分鐘' +
+                (+dep + end*1000 > v.data.horizonMs ? '\n超出預報範圍的格子會標示無資料。' : '');
+        };
+        const load = () => {
+            const i = +pick.value;
+            remove.hidden = !v.stops.has(i);
+            input.max = FORECAST_HORIZON_HOURS*60;
+            input.value = v.stops.get(i) || 15;
+            form.querySelector('.rr-rest-leg').textContent = restClock(dep,v.arrivalSec[i]) + ' 抵達本站，從下一站「' + name(i+1) + '」起順延。';
+            update();
+        };
+        const finish = value => {
+            const stops = new Map(v.stops);
+            if (value) stops.set(+pick.value,value);
+            else stops.delete(+pick.value);
+            dlg.close();
+            commitRest(v,stops);
+        };
+        pick.onchange = load;
+        input.oninput = update;
+        form.querySelectorAll('[data-min]').forEach(b => b.onclick = () => {input.value=b.dataset.min; update();});
+        form.onsubmit = ev => { ev.preventDefault(); if (input.validity.valid) finish(input.valueAsNumber); };
+        remove.onclick = () => finish(0);
+        form.querySelector('[data-cancel]').onclick = () => dlg.close();
+        dlg.onkeydown = ev => ev.stopPropagation();
+        dlg.onclick = ev => {ev.stopPropagation(); if(ev.target === dlg) dlg.close();};
+        dlg.onclose = () => { dlg.remove(); if (v.restDialog === dlg) v.restDialog = null; };
+        load();
+        v.restDialog = dlg;
+        document.body.append(dlg);
+        dlg.showModal();
+        input.focus();
+        input.select();
+    }
+
+    function render(wrap, data) {
+        const P = PREFIX;
+        const {nodes,departures,forecast,timeline,meta} = data;
+        const cols = departures.length;
+        const colX = ci => LABEL_W_PX + ci * COL_PITCH_PX;
+        const key = restKey(data), stops = restPlans.get(key) || new Map();
+        const schedule = restSchedule(data,stops);
+        const {cells,wettest} = schedule;
 
         const innerW = colX(cols) + GRID_BOTTOM_PAD_PX;
         const rowsH = nodes.length * ROW_PITCH_PX;
         const parts = [];
-        parts.push(`<div class="${P}-scroll"><div class="${P}-inner" style="width:${innerW}px">`);
+        parts.push(`<div class="${P}-scroll">`);
         // 標頭：摘要條、時間刻度、▼、標頭那一段的欄框
-        parts.push(`<div class="${P}-head" style="width:${innerW}px"><div class="${P}-marks" style="width:${innerW}px">`);
+        parts.push(`<div class="${P}-head"><div class="${P}-marks" style="width:${innerW}px">`);
         wettest.forEach((w, ci) => {
             parts.push(`<div class="${P}-sum ${levelClass(w.rain)}" style="left:${colX(ci)}px"></div>`);
         });
@@ -3013,12 +3457,13 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         parts.push(`<div class="${P}-pin">${ICON_PIN}</div>`);
         parts.push(`<div class="${P}-cbh ${P}-pinbox"></div><div class="${P}-cbh ${P}-hov"></div>`);
         parts.push(`</div><div class="${P}-corner"><span class="${P}-sumlab">沿路最濕</span>` +
-            `<span class="${P}-prog"></span></div></div>`);
-        // 格線
+            `<span class="${P}-prog"></span><span class="${P}-timehint">點時間鎖定出發</span></div></div>`);
+        // [17.02] 表頭和原生捲動視窗為同層。站點、雙色尾標、下翻與到底提示共用同一個畫面。
+        parts.push(`<div class="${P}-flow"><div class="${P}-inner" style="width:${innerW}px"><div class="${P}-foot"></div>`);
         parts.push(`<div class="${P}-rows" style="height:${rowsH}px">`);
         nodes.forEach((n, ri) => {
             const full = nodeTitle(n).title, t = shortRowTitle(full);
-            parts.push(`<div class="${P}-row"><div class="${P}-lab">` +
+            parts.push(`<div class="${P}-row"><div class="${P}-lab"${ri < nodes.length-1 ? ` data-stop="${ri}" role="button" tabindex="0" aria-haspopup="dialog"` : ''}>` +
                 `<span class="${P}-p" title="${escapeHtml(full)}">${escapeHtml(t)}</span>` +
                 `<span class="${P}-m">${nodeTimeLabel(n)}</span></div>`);
             for (let ci = 0; ci < cols; ci++) {
@@ -3030,14 +3475,14 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         parts.push(`<div class="${P}-cbr ${P}-pinbox" style="height:${rowsH + COLBOX_PAD_PX}px"></div>` +
             `<div class="${P}-cbr ${P}-hov" style="height:${rowsH + COLBOX_PAD_PX}px"></div>`);
         // 「下面沒有資料了」置中在方塊表格那一塊（不含地點欄）的正下方（使用者 2026-12-09）
-        parts.push(`</div><div class="${P}-end" style="width:${cols * COL_PITCH_PX - (COL_PITCH_PX - CELL_PX)}px">下面沒有資料了</div></div></div>`);
+        parts.push('</div></div></div></div>');
         wrap.innerHTML = parts.join('');
 
         const scroll = wrap.querySelector('.' + P + '-scroll');
         const view = {
-            nodes, departures, forecast, totalSec, timeline, meta, cells, wettest,
+            nodes, departures, forecast, timeline, meta, data, stops, restKey:key, ...schedule,
             pointNode: assignPointsToNodes(timeline || [], nodes),
-            scroll,
+            scroll, flow:scroll.querySelector('.rr-flow'), innerW,
             rowEls: [...wrap.querySelectorAll('.' + P + '-row')],
             hoverCol: null, hoverRow: null,
             pinnedCol: null,
@@ -3049,18 +3494,139 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             if (ci >= 0) view.pinnedCol = ci; else state.pinnedMs = null;
         }
         state.view = view;
+        syncRestLabels(view);
         fillInfo(view);
         layoutPanel();
-        // 橫向放不下時會多一條捲軸，高度要把它算進去，不然最後一列被捲軸蓋住
-        view.scrollbarH = scroll.offsetHeight - scroll.clientHeight;
-        if (view.scrollbarH) layoutPanel();
         updateShownColumn();
         bindInteractions(view);
+        bindStationArrows(view);
     }
 
     const escapeHtml = s => String(s).replace(/[&<>"]/g, c =>
         ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+    // [16.01–16.03] 相同的 first 和 capacity 供站點、點選座標、剩餘數及欄框使用。
+    function bindStationArrows(view) {
+        const {flow:scroll,rowEls,scroll:wrap}=view, pitch=ROW_PITCH_PX;
+        const head=wrap.querySelector('.rr-head'), marks=head.querySelector('.rr-marks');
+        const foot=scroll.querySelector('.rr-foot');
+        const inner=scroll.firstElementChild,hint=head.querySelector('.rr-timehint');
+        let capacity=0,first=0,gridBottom=0,disposed=false;
+        const total=rowEls.length;
+        const add=(tag,name)=>{
+            const el=document.createElement(tag);
+            el.className=name;el.hidden=true;
+            (el.classList.contains('rr-station-up')?head:foot).append(el);return el;
+        };
+        const go=i=>{
+            scroll.scrollTop=Math.max(0,Math.min(total-capacity,i))*pitch;
+            refresh();
+        };
+        const button=(key,sign)=>{
+            const b=add('button','rr-station-arrow rr-station-'+key);
+            b.type='button';
+            b.addEventListener('click',e=>{
+                e.stopPropagation();
+                go(first+sign*Math.max(1,capacity-1));
+                if(b.hidden)scroll.focus({preventScroll:true});
+            });
+            return b;
+        };
+        const up=button('up',-1), down=button('down',1), center=button('center',1);
+        const end=add('div','rr-end');end.textContent='下面沒有資料了';
+        const black=add('span','rr-tail'),blue=add('span','rr-tail rr-tail-blue');
+        for(const t of [black,blue])t.setAttribute('aria-hidden','true');
+        scroll.tabIndex=0;scroll.setAttribute('aria-label','逐站降雨預報');
+        const label=(b,text,action)=>{
+            if(b.textContent!==text){
+                b.textContent=text;b.title=action;b.setAttribute('aria-label',text+'，'+action);
+            }
+        };
+        const tails=()=>{
+            const left=scroll.scrollLeft,edge=scroll.clientWidth;
+            for(const [el,col] of [[black,view.pinnedCol],[blue,view.hoverCol===view.pinnedCol?null:view.hoverCol]]){
+                const x=LABEL_W_PX+col*COL_PITCH_PX+CELL_PX/2-left;
+                el.hidden=down.hidden || col==null || x-5<LABEL_FACE_PX || x+5>edge;
+                if(!el.hidden){
+                    el.style.left=(x-5)+'px';el.style.top=(gridBottom+4)+'px';
+                }
+            }
+            if(!up.hidden)label(up,hint.textContent,'向上翻頁');
+        };
+        view.updateTails=tails;
+        const refresh=()=>{
+            if(disposed||!capacity||!wrap.clientHeight)return;
+            marks.style.left=-scroll.scrollLeft+'px';
+            first=Math.max(0,Math.min(total-capacity,Math.round(scroll.scrollTop/pitch)));
+            view.firstStation=first;
+            inner.style.setProperty('--rr-shift',first*pitch+'px');
+            const n=total-first-capacity;
+            up.hidden=first===0;
+            hint.style.visibility=up.hidden?'':'hidden';
+            down.hidden=center.hidden=!n;
+            end.hidden=!!n;
+            if(n)for(const b of [down,center])label(b,'下方還有 '+n+' 站','向下翻頁');
+            tails();
+        };
+        const size=()=>{
+            if(disposed)return;
+            const h=scroll.clientHeight;
+            if(!h){for(const b of [up,down,center,black,blue,end])b.hidden=true;return;}
+            // [17.03] clientHeight 已扣除表頭與水平捲軸。尾端保留完整按鈕與框外箭頭。
+            capacity=Math.min(total,Math.max(1,Math.floor((h-35)/pitch)));
+            gridBottom=capacity*pitch;
+            inner.style.setProperty('--rr-window',gridBottom+'px');
+            scroll.style.setProperty('--rr-travel',(total-capacity)*pitch+'px');
+            // 捲軸出現後補足其寬度。寬螢幕可容納 96 欄時不多出水平捲軸。
+            const barW=scroll.offsetWidth-scroll.clientWidth;
+            if(view.barW!==barW && state.view===view && !isCollapsed()){
+                view.barW=barW;
+                const available=Math.max(0,innerWidth-PANEL_RIGHT_GAP_PX-sidebarRightEdge());
+                state.panel.style.width=Math.min(available,view.innerW+barW+1)+'px';
+            }
+            view.visibleStations=capacity;
+            inner.style.setProperty('--rr-page-width',scroll.clientWidth+'px');
+            head.style.width=scroll.clientWidth+'px';
+            refresh();
+        };
+        const key=e=>{
+            if(e.altKey||e.ctrlKey||e.metaKey)return;
+            const steps={ArrowUp:-1,ArrowDown:1,PageUp:-Math.max(1,capacity-1),PageDown:Math.max(1,capacity-1),Home:-total,End:total};
+            if(!Object.hasOwn(steps,e.key))return;
+            e.preventDefault();e.stopPropagation();go(first+steps[e.key]);
+        };
+        const reveal=e=>{
+            const lab=e.target.closest('.rr-lab[data-stop]');
+            if(!lab||!capacity)return;
+            const i=Number(lab.dataset.stop);
+            if(i<first)go(i);else if(i>=first+capacity)go(i-capacity+1);
+        };
+        const wheel=e=>{
+            // 表身與頁尾保留原生捲動。只有固定表頭需要轉交滾輪。
+            if(e.ctrlKey||!head.contains(e.target))return;
+            e.preventDefault();e.stopPropagation();
+            const unit=e.deltaMode===1?pitch:e.deltaMode===2?capacity*pitch:1;
+            scroll.scrollLeft+=(e.deltaX || (e.shiftKey?e.deltaY:0))*unit;
+            if(!e.shiftKey)scroll.scrollTop+=e.deltaY*unit;
+        };
+        head.addEventListener("wheel",wheel,{passive:false});
+        const observer=new ResizeObserver(size);
+        observer.observe(scroll);observer.observe(wrap);
+        scroll.addEventListener('scroll',refresh,{passive:true});
+        scroll.addEventListener('focusin',reveal,true);
+        scroll.addEventListener('keydown',key);
+        size();
+        const dispose=view.disposeRest;
+        view.disposeRest=()=>{
+            head.removeEventListener("wheel",wheel);
+            disposed=true;observer.disconnect();view.updateTails=null;
+            scroll.removeEventListener('scroll',refresh);
+            scroll.removeEventListener('focusin',reveal,true);
+            scroll.removeEventListener('keydown',key);
+            for(const b of [up,down,center,black,blue,end])b.remove();
+            dispose?.();
+        };
+    }
     /** 目前顯示哪一欄：滑鼠指到的 ＞ 已釘住的 ＞ 最早一欄 */
     function shownColumn(view) {
         if (view.hoverCol != null) return view.hoverCol;
@@ -3074,13 +3640,15 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const P = PREFIX;
         const ci = shownColumn(view);
         const dep = view.departures[ci];
-        const arrive = new Date(dep.getTime() + view.totalSec * 1000);
+        // [6.07] 標題、預報和提示都讀取同一份休息後的時程。
         state.panel.querySelector('.' + P + '-sel').textContent =
-            `${clockOf(dep)} 出發 → ${clockOf(arrive)} 抵達`;
+            // [7.03] 左側已有總休息分鐘，右側只留出發、抵達。
+            `${clockOf(dep)} 出發 → ${restClock(dep,view.totalSec)} 抵達`;
         const w = view.wettest[ci].rain;
         state.panel.querySelector('.' + P + '-max').innerHTML = w
             ? `<i class="${levelClass(w)}"></i>沿路最高 ${w.pop}%${w.reason ? '・' + w.reason : ''}`
             : '';
+        if (view.minutes && view.wettest[ci].missing) state.panel.querySelector('.' + P + '-max').append(w ? '（部分無資料）' : '無預報資料');
         fitTitle();
         const place = (sel, col) => {
             view.scroll.querySelectorAll(sel).forEach(el => {
@@ -3090,7 +3658,11 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             });
         };
         place('.' + P + '-pinbox', view.pinnedCol);
-        place('.' + P + '-hov', view.hoverCol);
+        place('.' + P + '-hov', view.hoverCol === view.pinnedCol ? null : view.hoverCol);
+        const hint = view.scroll.querySelector('.' + P + '-timehint');
+        hint.textContent = view.pinnedCol == null ? '點時間鎖定出發' :
+            '已鎖定 ' + clockOf(view.departures[view.pinnedCol]);
+        view.updateTails?.();
         const pin = view.scroll.querySelector('.' + P + '-pin');
         if (view.pinnedCol == null) pin.style.display = 'none';
         else {
@@ -3109,7 +3681,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const chip = (cls, text) => `<span><i class="${cls}"></i>${text}</span>`;
         const lines = [
             `節點 ${nodes.length} 個，涵蓋 ${new Set(nodes.map(n => n.county + n.town)).size} 個鄉鎮，` +
-                `總行程 ${Math.round(totalSec / 60)} 分`,
+                `總行程 ${Math.round(totalSec / 60)} 分` + (view.minutes ? `（含休息 ${view.minutes} 分）` : ''),
             `路徑資料：取自頁面本身（${Math.round((Date.now() - meta.capturedAt) / 1000)} 秒前攔截），未呼叫任何 API`,
             meta.fromCache
                 ? `氣象資料：沿用本機快取（${Math.round((Date.now() - meta.fetchedAt) / 60000)} 分鐘前取得）`
@@ -3121,22 +3693,20 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             `交通方式 ${meta.mode.mode}（判斷依據：${meta.mode.via}）`,
             `路線比對：${meta.matchNote}`,
             `時間依據：${meta.timeBasis || '不含路況'}`,
-            glLive() ? '地圖色帶：畫在地圖裡（在地名、圖示底下，縮放時同步）'
-                : `地圖色帶：疊在地圖上（${glr.broken || (bgr.on ? '還沒接上地圖的繪製' : mapOffscreen() ? 'Google 改在背景執行緒繪製地圖，攔不到' : '還沒接上地圖的繪製')}）`,
+            glLive() ? '地圖色帶：地圖內繪製，地名和圖示優先'
+                : `地圖色帶：只顯示表格（${glr.broken || (bgr.on ? '還沒接上地圖的繪製' : mapOffscreen() ? 'Google 改在背景執行緒繪製地圖，攔不到' : '還沒接上地圖的繪製')}）`,
         ];
-        if (bgr.lastFail) lines.push(`粗色帶一直顯示目前停用（${bgr.lastFail}），用舊畫法：平常只換路線顏色`);
+        if (bgr.lastFail) lines.push(`粗色帶一直顯示目前停用（${bgr.lastFail}），改用主執行緒相機`);
+        if (view.minutes) lines.push('雨量按每站抵達時刻估算，未涵蓋整段休息期間。');
         const warnings = [];
         // 選出來的路線跟 Google 清單上選中那列對不上：色帶不畫（drawRibbon 看 state.routeMismatch）
         if (state.routeMismatch) {
             warnings.push(`⚠ 這條路線跟 Google 清單上選中的那條對不上（${state.routeMismatch}），` +
                 '地圖色帶先不畫，表格的時間也可能不對。');
         }
-        if (rt.colorMiss >= RT_COLOR_MISS_MAX && !rt.colorHits) {
-            warnings.push('⚠ 認不出 Google 選中路線的顏色（配色可能改了），地圖換色改用形狀判斷，替代路線可能也被塗色。');
-        }
         const bgErr = bgr.why && bgLastFail();
         if (bgErr) {
-            warnings.push(`⚠ 粗色帶畫不進地圖（${bgErr.why}），這一頁先疊在地圖上。重新整理後會改用舊畫法：平常只換路線顏色，滑鼠在面板上才變粗。`);
+            warnings.push(`⚠ 粗色帶畫不進地圖（${bgErr.why}），這一頁只顯示表格。重新整理後將嘗試主執行緒相機。`);
         }
         if (meta.failures && meta.failures.length) warnings.push(`取得失敗：${meta.failures.join('、')}`);
         pop.innerHTML =
@@ -3167,19 +3737,23 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             document.body.appendChild(tip);
         }
         const scroll = view.scroll;
-        const inner = scroll.firstElementChild;
+        // [17.04] 事件委派仍涵蓋表頭。捲動與格線實際座標由表身提供。
+        const flow=view.flow, inner=flow.firstElementChild;
 
         /** 游標落在哪一欄、哪一列（標頭與地點欄是 sticky，要用可見位置判斷） */
         const hit = ev => {
             const sr = scroll.getBoundingClientRect();
             const ir = inner.getBoundingClientRect();
             const vx = ev.clientX - sr.left, vy = ev.clientY - sr.top;
-            if (vx < LABEL_W_PX || vx >= scroll.clientWidth || vy >= scroll.clientHeight) return null;
-            const x = ev.clientX - ir.left - LABEL_W_PX;
-            const ci = Math.floor(x / COL_PITCH_PX);
+            const header = vy < HEAD_H_PX;
+            if (vx < LABEL_FACE_PX || vx >= flow.clientWidth || vy >= HEAD_H_PX+flow.clientHeight || vy < 0) return null;
+            const x = ev.clientX - (header ? scroll.querySelector('.rr-marks').getBoundingClientRect().left : ir.left) - LABEL_W_PX;
+            // [9.03] 橫捲後，沿用實際格線座標。首欄前的空白不觸發定位。
+            const ci = header && x < 0 ? 0 : Math.floor(x / COL_PITCH_PX);
             if (ci < 0 || ci >= view.departures.length) return null;
             if (vy < HEAD_H_PX) return { ci, ri: null, onCell: false };
-            const ri = Math.floor((ev.clientY - ir.top - HEAD_H_PX) / ROW_PITCH_PX);
+            if(vy>=HEAD_H_PX+(view.visibleStations||view.nodes.length)*ROW_PITCH_PX)return null;
+            const ri = (view.firstStation||0) + Math.floor((vy - HEAD_H_PX) / ROW_PITCH_PX);
             if (ri < 0 || ri >= view.nodes.length) return { ci, ri: null, onCell: false };
             // 色塊之間的 1px 間距也算同一格，免得滑過去 tooltip 一閃一閃
             return { ci, ri, onCell: true };
@@ -3198,8 +3772,9 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const showTip = (ci, ri, ev) => {
             const n = view.nodes[ri];
             const dep = view.departures[ci];
-            const arrive = new Date(dep.getTime() + n.sec * 1000);
-            const row = lookupForecast(view.forecast, n.county, n.town, arrive.getTime());
+            const at = view.arrivalSec[ri];
+            const arrive = new Date(+dep + at * 1000);
+            const row = +arrive > view.data.horizonMs ? null : lookupForecast(view.forecast, n.county, n.town, arrive.getTime());
             const rain = view.cells[ri][ci];
             const k = s => `<span class="${P}-k">${s}</span>`;
             const { title, addr } = nodeTitle(n);
@@ -3208,7 +3783,8 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 escapeHtml(title) + '</div>' +
                 (addr ? `<div class="${P}-sub">${escapeHtml(addr)}</div>` : '') +
                 k('出發時間') + clockOf(dep) + '<br>' +
-                k('抵達時刻') + clockOf(arrive) + `（出發後 ${Math.round(n.sec / 60)} 分）<br>` +
+                k('抵達時刻') + restClock(dep,at) + `（出發後 ${Math.round(at / 60)} 分）<br>` +
+                (view.stops.has(ri) ? k('本站休息') + view.stops.get(ri) + ' 分鐘<br>' : '') +
                 k('降雨機率') + (rain
                     ? rain.pop + '%' + (rain.reason ? '・' + rain.reason +
                         (rain.level > rain.baseLevel ? '（顏色提高一級）' : '') : '')
@@ -3226,18 +3802,98 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             tip.style.top = y + 'px';
         };
 
+        // 每個畫面只處理最新位置。離開、捲動、點選不能被舊的預覽覆蓋。
+        let pending = null, frame = null;
+        const cancelPreview = () => {
+            if (frame != null) cancelAnimationFrame(frame);
+            pending = frame = null;
+        };
+        const clearPreview = () => {
+            cancelPreview();
+            if (view !== state.view) return;
+            setHover(null, null);
+            tip.style.display = 'none';
+        };
         scroll.addEventListener('mousemove', ev => {
-            const h = hit(ev);
-            if (!h) { setHover(null, null); tip.style.display = 'none'; return; }
-            setHover(h.ci, h.ri);
-            if (h.onCell) showTip(h.ci, h.ri, ev); else tip.style.display = 'none';
+            pending = ev;
+            if (frame != null) return;
+            frame = requestAnimationFrame(() => {
+                const pos = pending;
+                pending = frame = null;
+                if (view !== state.view || !scroll.isConnected || isCollapsed()) return;
+                const h = hit(pos);
+                if (!h) return clearPreview();
+                setHover(h.ci, h.ri);
+                if (h.onCell) showTip(h.ci, h.ri, pos);
+                else tip.style.display = 'none';
+            });
         });
-        scroll.addEventListener('mouseleave', () => { setHover(null, null); tip.style.display = 'none'; });
-        // 捲動時游標下的格子換了，但不會有 mousemove：先收起來，等下一次移動
-        scroll.addEventListener('scroll', () => { setHover(null, null); tip.style.display = 'none'; });
+        // [6.09] 立即顯示下緣和加號，停留 350 ms 才顯示提示，避免快速掃過時閃爍。
+        // 提示獨立於格子天氣說明，不被 setHover(null, null) 隱藏。
+        const restTip = document.createElement('div');
+        restTip.className = 'rr-tip rr-stop-tip';
+        restTip.id = 'rr-stop-tip';
+        restTip.setAttribute('role','tooltip');
+        restTip.hidden = true;
+        state.panel.append(restTip);
+        let targetLab = null, delay = null;
+        const hideRest = () => {
+            clearTimeout(delay);
+            targetLab?.removeAttribute('aria-describedby');
+            targetLab = null;
+            restTip.hidden = true;
+            restTip.style.display = 'none';
+        };
+        view.disposeRest = () => { hideRest(); restTip.remove(); view.restDialog?.close(); };
+        view.hideRest = hideRest;
+        const offerRest = (el, immediate = false) => {
+            if (targetLab === el) return;
+            hideRest();
+            if (!el) return;
+            targetLab = el;
+            delay = setTimeout(() => {
+                if (view !== state.view || !el.isConnected || isCollapsed() || view.restDialog || targetLab !== el) return;
+                const i = +el.dataset.stop, m = view.stops.get(i);
+                const here = nodeTitle(view.nodes[i]).title, next = nodeTitle(view.nodes[i+1]).title;
+                restTip.textContent = (m ? '已安排休息 ' + m + ' 分鐘，點一下修改或移除' : '點一下，在「' + here + '」後加入休息') +
+                    '\n從下一站「' + next + '」起順延';
+                el.setAttribute('aria-describedby',restTip.id);
+                restTip.hidden = false;
+                restTip.style.display = 'block';
+                const box = el.getBoundingClientRect(), tipBox = restTip.getBoundingClientRect();
+                restTip.style.left = Math.max(6,Math.min(box.right+8,innerWidth-tipBox.width-8)) + 'px';
+                restTip.style.top = Math.max(6,Math.min(box.bottom-tipBox.height/2,innerHeight-tipBox.height-8)) + 'px';
+            },immediate ? 0 : 350);
+        };
+        scroll.addEventListener('mouseover',e => offerRest(e.target.closest('.rr-lab[data-stop]')));
+        scroll.addEventListener('focusin',e => offerRest(e.target.closest('.rr-lab[data-stop]'),true));
+        for (const event of ['focusout','mouseleave','scroll','pointerdown']) scroll.addEventListener(event,hideRest);
+        scroll.addEventListener('keydown',e => { if (e.key === 'Escape') hideRest(); });
+        view.clearPreview = () => { hideRest(); clearPreview(); };
+        scroll.addEventListener('mouseleave', clearPreview);
+        flow.addEventListener('scroll', view.clearPreview);
+        // [6.08 / 7.02] 左欄先攔截，摘要改由標題列處理。
+        scroll.addEventListener('keydown',ev => {
+            if (ev.target.matches('[data-stop]') && (ev.key === 'Enter' || ev.key === ' ')) {
+                ev.preventDefault(); ev.stopPropagation(); ev.target.click();
+            }
+        });
         scroll.addEventListener('click', ev => {
+            cancelPreview();
+            const target = ev.target.closest('.rr-lab[data-stop]');
+            if (target) {
+                ev.stopPropagation();
+                const i = target.dataset.stop;
+                openRest(view,Number(i));
+                return;
+            }
             const h = hit(ev);
             if (!h) return;
+            if (view.hoverRow != null) view.rowEls[view.hoverRow].firstElementChild.classList.remove(P + '-hl');
+            view.hoverCol = h.ci;
+            view.hoverRow = h.ri;
+            if (h.ri != null) view.rowEls[h.ri].firstElementChild.classList.add(P + '-hl');
+            tip.style.display = 'none';
             // 點一下釘住這一欄，再點同一欄取消。
             // 點在格子上（不是摘要條、刻度）而且是釘住，就把地圖移到那個點並拉近（使用者選 C1，2026-11-25）；
             // 取消釘住不動地圖
@@ -3277,33 +3933,13 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         return out;
     }
 
-    /** 目前視野下「經緯度 → 視窗座標」。地圖畫布一直是整個視窗，左側面板開關都不影響 */
-    function screenProjector() {
-        const canvas = findMapCanvas();
-        const vp = readViewport();
-        if (!canvas || !vp) return null;
-        const r = canvas.getBoundingClientRect();
-        const c = projectToPixel(vp.lat, vp.lon, vp.zoom);
-        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-        return (lat, lon) => {
-            const p = projectToPixel(lat, lon, vp.zoom);
-            return { x: cx + p.x - c.x, y: cy + p.y - c.y };
-        };
-    }
-
-    /**
-     * 色帶插在地圖畫布的正後面，當它的兄弟節點（只新增、不搬動 Google 的節點，01 第⑤條）。
-     * 2026-11-24 真實頁面實測：畫布所在的容器是 z-index:0 的堆疊脈絡，後面還有地名那層畫布、
-     * 路線時間小卡等 DOM——插在畫布後面，地名、側邊面板、縮放鈕、圖層縮圖自然都疊在色帶上面。
-     * 掛在 body 用 fixed 的話，色帶會蓋過 Google 的側邊面板與所有控制項。拖動地圖後節點仍在。
-     */
+    // [12.01] 以 1.18.10 原生管線取代外部畫布，保留 1.18.11 的介面與接管保護。
     // ── 畫進 Google 地圖自己的 WebGL 畫面（v1.6.0）──
-    // 疊在畫布外面的 SVG 一定蓋在整張地圖（含地名、圖示）上面，拖動縮放時也只能先淡出再重畫。
     // 實測（知識庫 12）：整張地圖只有一張 WebGL1 畫布，每一幀依序畫 底圖與路線 → 文字 → 圖示 → 文字。
     // 在「文字那組繪圖程式每一幀第一次被 useProgram」之前插進我們自己的繪製，色帶就剛好在路線之上、
     // 文字與圖示之下，而且 Google 每畫一幀我們就跟著畫一幀＝縮放平移即時同步。
     // 辨認繪圖程式靠 shader 原始碼長度（壓縮過的程式碼裡沒有穩定名稱；useProgram 的先後順序每次開頁都不同）。
-    // 認不出來、讀不到視野、出錯 → 自動退回 SVG 疊加，畫面不會壞。
+    // [10.03] WebGL 未就緒時仍可查表，不另外建立路線圖層。
     const GL_SIG_CAM = '3457/1628';    // 每幀最先上傳相機參數的程式（畫離屏緩衝，不是可見底圖）
     const GL_SIG_TEXT = '1111/1069';   // 地名文字
     // 畫在底圖之上的那幾組（路線上的小標記、文字、圖示…）：注入要在它們「任何一組」每幀第一次出現之前，
@@ -3320,7 +3956,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
     const GL_GLOW_FADE_FROM_PX = 4;    // 光暈從離中心這麼遠開始淡出
     const GL_SCAN_DARKEN = RIBBON_SCAN_ALPHA;
     const GL_STALE_MS = 1000;          // 這麼久沒有一幀成功注入，就當作 WebGL 模式失效
-    const GL_REDRAW_WAIT_MS = 150;     // 要求 Google 重畫後等這麼久，沒有新的一幀就先用 SVG 頂著
+    const GL_REDRAW_WAIT_MS = 150;     // 主執行緒等候新幀的時間
 
     const glr = { attrs: new WeakMap(), kLoc: new WeakSet(), kOf: new WeakMap(),
         armed: false, broken: '',       // broken：出錯原因（有值就不再注入）
@@ -3330,7 +3966,6 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         scene: null,                    // drawRibbon 交來的世界座標色帶
         prog: null, vao: null, buf: null, loc: null, gl: null,
         tick: null, nativeRaf: null,    // 會畫地圖的那個 rAF 回呼，拿來要求重畫
-        svgHold: false,                 // 靜止時內容變了、Google 沒重畫 → 暫時用 SVG 頂著
         srcLen: new WeakMap(),          // 改寫過的 shader → 改寫前的長度
     };
 
@@ -3402,14 +4037,15 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         const floats = (src, off, len) => {
             if (!ArrayBuffer.isView(src)) return null;
             const b = src.byteOffset + (off || 0) * (src.BYTES_PER_ELEMENT || 1);
-            return len && !(b & 3) ? new Float32Array(src.buffer, b, (len * (src.BYTES_PER_ELEMENT || 1)) >> 2) : null;
+            const bytes=len*(src.BYTES_PER_ELEMENT||1);
+            return bytes>0 && !(b&3) && bytes<=src.byteLength-(b-src.byteOffset) ? new Float32Array(src.buffer,b,bytes>>2) : null;
         };
         const takeObjs = f => { if (f && f.length >= OBJ_BYTES / 4) R.objs = f.slice(0, Math.min(f.length, OBJ_BYTES / 4 * 24)); };
         wrap('bufferData', (t, src, use, off, len) => {
             if (t !== 35345 || !len) return;
-            if (len === FRAME_BYTES) { const f = floats(src, off, len); if (f) R.F = f.slice(0, 240); sawLine = false; done = false; }
+            if (len * (src?.BYTES_PER_ELEMENT || 1) === FRAME_BYTES) { const f = floats(src, off, len); if (f) R.F = f.slice(0, 240); sawLine = false; done = false; }
         });
-        wrap('bufferSubData', (t, at, src, off, len) => { if (t === 35345 && at === 0 && len >= OBJ_BYTES && len % OBJ_BYTES === 0) takeObjs(floats(src, off, len)); });
+        wrap('bufferSubData', (t, at, src, off, len) => { if (t === 35345 && at === 0 && len && (len * (src?.BYTES_PER_ELEMENT || 1)) % OBJ_BYTES === 0) takeObjs(floats(src, off, len)); });
 
         /** 鏡頭在地球上的絕對位置。鏡頭參數是 32 位元小數，大數字只準到 32 單位（約 1 公尺）：拿圖磚原點（512 的倍數）校正回來 */
         function origin(F) {
@@ -3449,7 +4085,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             });
             const stencil = gl.getParameter(3415) > 0;
             // 顯示卡重置後這些物件全部作廢，下一幀重建；同一個畫布只掛一次
-            if (R.gl !== gl && gl.canvas && gl.canvas.addEventListener) gl.canvas.addEventListener('webglcontextlost', () => { R.lost = true; });
+            if (R.gl !== gl && gl.canvas && gl.canvas.addEventListener) gl.canvas.addEventListener('webglcontextlost', () => { R.lost = true; cache=null;generation++; });
             for (const M of [R.mesh, R.mark]) if (M) M.up = false;
             Object.assign(R, { gl, vb, stencil, lost: false });
         }
@@ -3458,7 +4094,7 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
         let cam = null, camSent = -1e9, camTimer = 0;
         const sendCam = () => { camTimer = 0; camSent = performance.now(); say({ cam }); };
         const noteCam = c => {
-            if (cam && Math.abs(cam.z - c.z) < 1e-4 && Math.abs(cam.x - c.x) < 1e-9 && Math.abs(cam.y - c.y) < 1e-9 && cam.pitch === c.pitch) return;
+            if (cam && c.width===cam.width && c.dpr===cam.dpr && Math.abs(cam.z - c.z) < 1e-4 && Math.abs(cam.x - c.x) < 1e-9 && Math.abs(cam.y - c.y) < 1e-9 && cam.pitch === c.pitch) return;
             cam = c;
             if (!camTimer) camTimer = setTimeout(sendCam, Math.max(0, camSent + CAM_MS - performance.now()));
         };
@@ -3481,7 +4117,130 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
             go(3, cfg.frame / 2 + add); gl.drawArrays(4, 0, n);
             go(4, cfg.fill / 2 + add); gl.drawArrays(4, 0, n);
         }
-        function draw(gl) {
+        // [12.02] 僅限 Google 直接畫到可見 framebuffer 的影格。
+        // 同一個 WebGL context 留下底圖、畫完雨量、畫完文字三個時間點。只在 GPU 暫存。
+        // 靜止時先還原底圖，再畫新雨量，最後把地名與圖示改過的像素放回最上層。
+        let cache=null, generation=0, skipCache=false;
+        const free=()=>{
+            const c=cache;cache=null;
+            if(!c)return;
+            c.tex.forEach(t=>c.gl.deleteTexture(t));
+            c.gl.deleteProgram(c.p);
+            c.gl.deleteVertexArray(c.vao);
+        };
+        function makeCache(gl,w,h){
+            const program=gl.createProgram();
+            const link=(type,src)=>{
+                const s=gl.createShader(type);
+                o.shaderSource.call(gl,s,src);gl.compileShader(s);
+                o.attachShader.call(gl,program,s);gl.deleteShader(s);
+            };
+            link(gl.VERTEX_SHADER,`#version 300 es
+            void main(){gl_Position=vec4(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.,0.,1.);}`);
+            link(gl.FRAGMENT_SHADER,`#version 300 es
+            precision highp float;uniform highp sampler2D base,road,labels;
+            uniform int mode;out vec4 color;
+            void main(){
+              ivec2 i=ivec2(gl_FragCoord.xy);
+              if(mode==0){color=texelFetch(base,i,0);return;}
+              vec4 a=texelFetch(road,i,0),b=texelFetch(labels,i,0);
+              if(all(equal(a,b)))discard;
+              color=b;
+            }`);
+            gl.linkProgram(program);
+            if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error('靜止畫面合成程式無法使用');
+            const old=gl.getParameter(gl.TEXTURE_BINDING_2D);
+            try{
+                const tex=[0,1,2].map(()=>{
+                    const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+                    gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,w,h);
+                    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+                    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+                    return t;
+                });
+                return {gl,w,h,tex,p:program,vao:gl.createVertexArray(),
+                    loc:['base','road','labels','mode'].map(k=>gl.getUniformLocation(program,k))};
+            }finally{ gl.bindTexture(gl.TEXTURE_2D,old); }
+        }
+        function copyFrame(c,i){
+            const {gl,w,h}=c;
+            if(gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)||gl.getParameter(gl.READ_BUFFER)!==gl.BACK||
+                w!==gl.drawingBufferWidth||h!==gl.drawingBufferHeight)return false;
+            const old=gl.getParameter(gl.TEXTURE_BINDING_2D);
+            try{
+                gl.bindTexture(gl.TEXTURE_2D,c.tex[i]);
+                gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
+                return true;
+            }finally{gl.bindTexture(gl.TEXTURE_2D,old);}
+        }
+        function snapshot(gl,T){
+            const id=++generation;
+            if(cache)cache.ready=false;
+            if(!R.mesh){free();return;}
+            // 平移和縮放時優先讓 Google 繪製，避免持續複製三份畫面。
+            const key=[T[0],T[1],T[2],R.F[128],R.F[132],R.F[136]].join();
+            const moved=R.prevKey && R.prevKey!==key;
+            R.prevKey=key;
+            if(moved)return;
+            if(skipCache||gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING))return;
+            const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+            if(!w||!h||w*h>8400000)return;
+            const v=gl.getParameter(gl.VIEWPORT);
+            if(v[0]||v[1]||v[2]!==w||v[3]!==h)return;
+            try{
+                if(!cache||cache.gl!==gl||cache.w!==w||cache.h!==h){
+                    free();cache=makeCache(gl,w,h);
+                }
+                const c=cache;
+                if(!copyFrame(c,0))return;
+                c.F=R.F;c.T=T;c.dpr=R.dpr;c.id=id;
+                return c;
+            }catch(e){skipCache=true;free();}
+        }
+        function finish(c){
+            if(!c)return;
+            try{
+                if(!copyFrame(c,1))return;
+                queueMicrotask(()=>{
+                    if(cache!==c||c.id!==generation||R.dead||R.lost)return;
+                    try{ c.ready=copyFrame(c,2); }
+                    catch(e){skipCache=true;free();}
+                });
+            }catch(e){skipCache=true;free();}
+        }
+        function composite(c,mode){
+            const {gl,p,vao,loc}=c;
+            const unit=gl.getParameter(gl.ACTIVE_TEXTURE),saved=[];
+            try{
+                for(let j=0;j<3;j++){
+                    gl.activeTexture(gl.TEXTURE0+j);
+                    saved.push([gl.getParameter(gl.TEXTURE_BINDING_2D),gl.getParameter(gl.SAMPLER_BINDING)]);
+                    gl.bindSampler(j,null);gl.bindTexture(gl.TEXTURE_2D,c.tex[j]);
+                }
+                for(const cap of [2929,2960,2884,3089,3042])o.disable.call(gl,cap);
+                o.colorMask.call(gl,true,true,true,true);
+                o.bindVertexArray.call(gl,vao);o.useProgram.call(gl,p);
+                [0,1,2].forEach(i=>gl.uniform1i(loc[i],i));gl.uniform1i(loc[3],mode);
+                gl.drawArrays(gl.TRIANGLES,0,3);
+            }finally{
+                saved.forEach(([t,s],j)=>{gl.activeTexture(gl.TEXTURE0+j);gl.bindSampler(j,s);gl.bindTexture(gl.TEXTURE_2D,t);});
+                gl.activeTexture(unit);
+            }
+        }
+        function replay(){
+            const c=cache;
+            if(!c||!c.ready||R.dead||R.busy||R.lost||c.F!==R.F||c.dpr!==R.dpr)return false;
+            const {gl,w,h}=c;
+            if(gl.isContextLost()||gl.drawingBufferWidth!==w||gl.drawingBufferHeight!==h||
+                gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING)||gl.isEnabled(gl.RASTERIZER_DISCARD)||
+                gl.getParameter(gl.TRANSFORM_FEEDBACK_ACTIVE))return false;
+            const v=gl.getParameter(gl.VIEWPORT);
+            if(v[0]||v[1]||v[2]!==w||v[3]!==h)return false;
+            draw(gl,c);
+            if(!R.mesh)free();
+            return R.acked===R.requested;
+        }
+        function draw(gl, frozen=null) {
             const t0 = performance.now();
             R.frames++;
             const F = R.F;
@@ -3495,16 +4254,18 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 const e = inv(1, 0, 0), q = inv(0, 0, 1);
                 const CX = [0, 1, 2, 3].map(r => m(r, e[0], e[1], e[2], 0)), CY = [0, 1, 2, 3].map(r => m(r, q[0], q[1], q[2], 0));
                 // 世界座標的原點是鏡頭本身，離地 F[233]；傾斜時畫面中心的地面更遠
-                const down = m(3, 0, -1, 0, 0), W = F[233] / down, cw = gl.drawingBufferWidth / R.dpr;
+                const down = m(3, 0, -1, 0, 0), W = F[233] / down, cw = gl.drawingBufferWidth / (R.mapDpr || R.dpr);
                 // 焦距（px）÷ 到畫面中心的距離＝1 單位幾 px；用矩陣第一列的長度，旋轉、傾斜都不影響
                 const px = Math.hypot(F[128], F[132], F[136]) * cw / 2 / W;
                 const z = Math.log2(px * U / 256);
-                const T = origin(F);
+                const T = frozen ? frozen.T : origin(F);
                 // 畫面正中央對到地面的哪裡：解 裁切座標 x＝y＝0
                 const g0 = inv(0, -T[1], 0), b0 = m(0, g0[0], g0[1], g0[2], 1), b1 = m(1, g0[0], g0[1], g0[2], 1), det = CX[0] * CY[1] - CX[1] * CY[0];
                 const gx = (b1 * CY[0] - b0 * CY[1]) / det, gy = (b0 * CX[1] - b1 * CX[0]) / det;
                 if (!(px > 0) || !isFinite(z) || !isFinite(gx) || !isFinite(gy)) throw new Error('鏡頭參數看不懂');
-                noteCam({ z, x: (T[0] + gx) / U + 0.5, y: (T[2] + gy) / U + 0.5, pitch: Math.round(Math.acos(Math.min(1, down)) * 1800 / Math.PI) / 10 });
+                if(!frozen) noteCam({ z, width:gl.drawingBufferWidth, dpr:R.mapDpr||R.dpr, x: (T[0] + gx) / U + 0.5, y: (T[2] + gy) / U + 0.5, pitch: Math.round(Math.acos(Math.min(1, down)) * 1800 / Math.PI) / 10 });
+                const capture=frozen ? null : snapshot(gl,T);
+                if(frozen)composite(frozen,0);
                 const list = [R.mesh, R.mark];
                 if (list.some(M => M && M.verts.length)) {
                     for (const c of [2929, 2960, 2884, 3089]) o.disable.call(gl, c);
@@ -3524,8 +4285,15 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                     });
                     R.drawn++;
                 }
+                if(frozen)composite(frozen,1);
+                else finish(capture);
+                // [10.04] 實際經過地圖繪製才確認版本。排進訊息佇列不代表已顯示。
+                if (R.requested && R.acked !== R.requested) {
+                    R.acked = R.requested;
+                    say({ painted:R.acked, mode:frozen?'static':'map' });
+                }
             } catch (err) { fail(err); } finally {
-                o.useProgram.call(gl, null);      // 接著就會執行 Google 自己的 useProgram
+                o.useProgram.call(gl, frozen ? st.prog : null);      // 接著就會執行 Google 自己的 useProgram
                 o.bindVertexArray.call(gl, st.vao); o.bindBuffer.call(gl, 34962, st.ab);
                 for (const c of [2929, 2960, 2884, 3089, 3042]) (st.en[c] ? o.enable : o.disable).call(gl, c);
                 o.blendFuncSeparate.apply(gl, st.bf); o.blendEquationSeparate.apply(gl, st.be); o.depthMask.call(gl, st.dm); o.colorMask.apply(gl, st.cm);
@@ -3535,21 +4303,22 @@ ${[0, 1, 2, 3].map(i => `[class].${P}-l${i}{background:var(--${P}-f${i});box-sha
                 R.cost += performance.now() - t0;
             }
         }
-        // 靜止時換了內容：把 Google 上一個畫面回呼再排一次
-        const raf = self.requestAnimationFrame;
-        let last = null;
-        if (raf) self.requestAnimationFrame = function (cb) { return raf.call(self, t => { const f = R.frames; const r = cb(t); if (R.frames !== f) last = cb; return r; }); };
-        const redraw = () => { const f = R.frames; if (raf) raf.call(self, t => { if (R.frames === f && last) last(t); setTimeout(() => say({ redrew: R.frames !== f }), 120); }); };
+        // [12.03] 一次只用一個來源。快取符合當前相機才重繪，其他情況交給正常地圖幀。
+        const redraw=()=>{
+            if (!replay()) say({redrew:false});
+        };
         const onMsg = ev => {
             const d = ev.data;
-            if (d.stop) { R.dead = true; R.mesh = R.mark = null; redraw(); }
-            else if (d.draw) { if ('mesh' in d.draw) R.mesh = d.draw.mesh; R.mark = d.draw.mark; R.dpr = d.draw.dpr; redraw(); }
-            else if (d.stat) say({ stat: { drawn: R.drawn, frames: R.frames, fix: R.fix, dx: R.dx, dz: R.dz, err: R.err, cost: R.cost, objs: R.objs && R.objs.length, last: !!last } });
+            if (d.stop) { R.mesh = R.mark = null; replay(); free(); R.dead=true; }
+            else if (d.dpr) { R.mapDpr=R.dpr=d.dpr; if(cache)cache.ready=false; }
+            else if (d.draw) { R.requested = d.seq; if ('mesh' in d.draw) R.mesh = d.draw.mesh; R.mark = d.draw.mark; R.dpr = d.draw.dpr; redraw(); }
+            else if (d.retry && d.retry === R.requested && R.acked !== d.retry && !R.dead) redraw();
+            else if (d.stat) say({ stat: { drawn: R.drawn, frames: R.frames, fix: R.fix, dx: R.dx, dz: R.dz, err: R.err, cost: R.cost, objs: R.objs && R.objs.length, cacheReady: !!cache?.ready } });
         };
         self.addEventListener('message', ev => {
             if (!ev.data || !ev.data.__wigw) return;
             ev.stopImmediatePropagation();
-            R.dpr = ev.data.dpr; R.port = ev.ports[0]; R.port.onmessage = onMsg; say({ hi: 1, fatal: self.__wigwFatal || '' });
+            R.mapDpr=R.dpr = ev.data.dpr; R.port = ev.ports[0]; R.port.onmessage = onMsg; say({ hi: 1, fatal: self.__wigwFatal || '' });
         });
     }
 
@@ -3574,13 +4343,17 @@ void main(){float t=clamp(q.x/max(q.z,1e-6),0.,1.),rd=length(vec2(q.x-t*q.z,q.y)
     const BG_GOOGLE_W = [[13, 9], [15, 11], [16, 13], [17, 14], [18, 15.5], [19, 16.5], [20, 18], [21, 19]];
     const BG_OVER_PX = 4;
 
-    /** 包住 Worker 建構子：只換 mc0 那一個。換不成就回 false，走舊做法 */
-    function armBgHook(w) {
-        if (!w.Worker || !w.OffscreenCanvas || !('transferControlToOffscreen' in w.HTMLCanvasElement.prototype)) return false;
+    function ribbonConfig(){
         const cfg = { vs: BG_VS, fs: GL_FS, segVs: BG_SEG_VS, segFs: BG_SEG_FS, segAttrs: [['aC', 2], ['aA', 2], ['aB', 2], ['aL', 2]], gw: BG_GOOGLE_W, over: BG_OVER_PX,
             frame: RIBBON_FRAME_W_PX, fill: RIBBON_W_PX, glow: GL_GLOW_HALF_PX, rings: [5, 7, 9, 11, 13, 15, 17, GL_GLOW_HALF_PX],       // 比舊做法分得細：接點的缺角才看不出來
            
             attrs: [['aP', 2], ['aN', 2], ['aQ', 2], ['aK', 1], ['aF', 3], ['aO', 3], ['aG', 1]] };
+        return cfg;
+    }
+    /** 包住 Worker 建構子：只換 mc0 那一個。換不成就回 false，走舊做法 */
+    function armBgHook(w) {
+        if (!w.Worker || !w.OffscreenCanvas || !('transferControlToOffscreen' in w.HTMLCanvasElement.prototype)) return false;
+        const cfg=ribbonConfig();
         const Real = w.Worker;
         w.Worker = new w.Proxy(Real, {
             construct(T, a) {
@@ -3611,7 +4384,6 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
             },
         });
         bgr.on = true;
-        armPointerWatch();
         setInterval(bgWatch, 1000);
         try { w.__rrBg = { get state() { return { on: bgr.on, ready: bgr.ready, cam: bgr.cam, stat: bgr.stat, why: bgr.why, redrew: bgr.redrew, build: bgr.build, scene: !!glr.scene, broken: glr.broken }; }, ask() { bgr.port && bgr.port.postMessage({ stat: 1 }); } }; } catch (e) { /* 只是診斷 */ }
         log('背景執行緒注入已架設');
@@ -3624,8 +4396,23 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         if (d.hi) { bgr.hi = true; if (d.fatal) bgFatal(d.fatal); return; }
         if (d.err) { bgFail(d.err); return; }
         if (d.stat) bgr.stat = d.stat;
-        if ('redrew' in d) { bgr.redrew = d.redrew; if (!d.redrew) askGoogleToDraw(); }     // 靜止時叫不動它自己的回呼，改請主執行緒那邊排一幀
+        if (d.painted && d.painted === bgr.pending) {
+            bgr.painted=d.painted; bgr.lastMode=d.mode;
+            clearTimeout(bgr.retryTimer);
+            bgr.pending = 0;
+        }
+        if ('redrew' in d) {
+            bgr.redrew = d.redrew;
+            if (!d.redrew && bgr.pending && !rt.moving) { askGoogleToDraw();wakeMap(); }
+        }
         if (d.cam) {
+            if (bgr.ready && rt.moving) markMapMoving();
+            // 使用地圖實際渲染寬度與 CSS 寬度的比例，處理不同顯示縮放與降解析度渲染。
+            const cv=findMapCanvas();
+            const width=cv?.getBoundingClientRect().width;
+            const ratio=d.cam.width && width ? d.cam.width/width : d.cam.dpr;
+            if (ratio && d.cam.dpr) d.cam.z+=Math.log2(d.cam.dpr/ratio);
+            bgr.scale=ratio;
             bgr.cam = d.cam; bgr.camAt = performance.now();
             if (!bgr.ready) { bgr.ready = true; drawRibbon(); }
             else if (!bgr.sent || Math.abs(d.cam.z - bgr.sent.z) > BG_REMESH_ZOOM) bgPush();
@@ -3633,11 +4420,12 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
     }
 
     function bgStop(why) {
+        clearTimeout(bgr.retryTimer); bgr.pending = 0;
         bgr.why = why; bgr.ready = false;
         if (bgr.port) bgr.port.postMessage({ stop: 1 });
     }
 
-    /** 背景執行緒做法不能用了：這一頁先疊在地圖上，記下來，下次開頁面改用舊做法 */
+    /** 背景執行緒做法不能用了：這一頁只顯示表格，記下來，下次開頁面改用舊做法 */
     function bgFail(why) {
         if (bgr.why) return;
         bgStop(why);
@@ -3678,11 +4466,33 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         if (bgr.miss >= BG_CHECK_MISSES) bgFail(`鏡頭位置對不上（差 ${Math.round(off)} px、${(vp.zoom - bgr.cam.z).toFixed(2)} 級）`);
     }
 
+    // [10.05] 靜止地圖可能只重貼舊影格。只追蹤最新要求，補請原本的地圖畫面，不再疊畫。
+    let drawSeq = 0;
+    function sendBgDraw(draw) {
+        const port = bgr.port, seq = ++drawSeq;
+        clearTimeout(bgr.retryTimer);
+        bgr.pending = seq;
+        port.postMessage({ draw, seq });
+        let attempt = 0;
+        const retry = () => {
+            if (seq !== bgr.pending || port !== bgr.port || !bgr.ready) return;
+            if (rt.moving && state.active) { bgr.retryTimer = setTimeout(retry, 150); return; }
+            if (!rt.moving) {
+                if (attempt<2) wakeMap();
+                if (attempt === 2) { frameAsker.found = null; frameAsker.triedAt = -Infinity; }
+                askGoogleToDraw();
+                port.postMessage({ retry: seq });
+            }
+            if (++attempt < 8) bgr.retryTimer = setTimeout(retry, Math.min(250, 45 * (attempt + 1)));
+        };
+        bgr.retryTimer = setTimeout(retry, 45);
+    }
+
     /** 把目前的內容交給背景執行緒：內容或級數變了才重算網格；只換標記點時只送標記點 */
     function bgPush() {
         if (!bgr.ready) return;
-        const sc = glr.scene, s = bgr.sent, dpr = pageWindow().devicePixelRatio || 1;
-        if (!sc || !sc.runs.length) { if (s) { bgr.sent = null; bgr.port.postMessage({ draw: { mesh: null, mark: null, dpr } }); } return; }
+        const sc = glr.scene, s = bgr.sent, dpr = bgr.scale || pageWindow().devicePixelRatio || 1;
+        if (!sc || !sc.runs.length) { if (s) { bgr.sent = null; sendBgDraw({ mesh: null, mark: null, dpr }); } return; }
         const z = s && s.geo === sc.geo && Math.abs(s.z - bgr.cam.z) <= BG_REMESH_ZOOM ? s.z : bgr.cam.z;
         const S = 256 * 2 ** z, o = sc.runs[0].pts[0], key = bgKey(sc), mk = sc.marker ? sc.marker.join() : '';
         const same = s && s.geo === sc.geo && s.z === z && s.key === key;
@@ -3711,9 +4521,134 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
             draw.mesh = { verts: v, ...at, pal: { F: flat([...pal.fill, RAIN_NA_COLOR]), O: flat([...pal.out, RAIN_NA_OUT]), G: rgb01(pal.fill[2]), GA: [...RIBBON_GLOW_ALPHA, 0] } };
         }
         bgr.sent = { geo: sc.geo, key, z, mk, dpr };
-        bgr.port.postMessage({ draw });
+        sendBgDraw(draw);
     }
     const bgKey = sc => JSON.stringify([sc.runs.map(r => [r.level, r.pts.length]), sc.pal]);
+
+    // [13.03] 主執行緒 WebGL1 靜止換欄。底圖、色帶和地名各取一次樣，
+    // 不向 CPU 回讀地圖。每次都從同一底圖重畫，避免光暈隨滑鼠移動累積。
+    const nativeCache = (() => {
+        let cache, generation=0, disabled=false;
+        const invalidate=()=>{generation++; if(cache)cache.ready=false;};
+        function free(){
+            invalidate();
+            const c=cache; cache=null;
+            if(!c)return;
+            c.tex.forEach(t=>c.gl.deleteTexture(t));
+            c.gl.deleteBuffer(c.buf); c.gl.deleteProgram(c.p); c.vx.deleteVertexArrayOES(c.vao);
+        }
+        function make(gl,w,h){
+            const vx=glr.vaoExt, p=gl.createProgram();
+            function attach(type,src){
+                const s=gl.createShader(type);
+                gl.shaderSource(s,src);gl.compileShader(s);gl.attachShader(p,s);gl.deleteShader(s);
+            }
+            attach(gl.VERTEX_SHADER,'attribute vec2 pos;void main(){gl_Position=vec4(pos,0.,1.);}');
+            attach(gl.FRAGMENT_SHADER,`precision highp float;
+                uniform sampler2D base,road,labels;
+                uniform int mode;
+                uniform vec2 size;
+                void main(){
+                    vec2 uv=gl_FragCoord.xy/size;
+                    if(mode==0){gl_FragColor=texture2D(base,uv);return;}
+                    vec4 b=texture2D(labels,uv);
+                    if(all(equal(texture2D(road,uv),b)))discard;
+                    gl_FragColor=b;
+                }`);
+            gl.linkProgram(p);
+            if(!gl.getProgramParameter(p,gl.LINK_STATUS)){gl.deleteProgram(p);throw Error('合成失敗');}
+            const old=gl.getParameter(gl.TEXTURE_BINDING_2D),ab=curAB(gl),prev=curVao(gl,vx);
+            const vao=vx.createVertexArrayOES(),buf=gl.createBuffer();
+            try{
+                vx.bindVertexArrayOES(vao);gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+                gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+                const j=gl.getAttribLocation(p,'pos');
+                gl.enableVertexAttribArray(j);gl.vertexAttribPointer(j,2,gl.FLOAT,false,0,0);
+                const tex=[0,1,2].map(()=>{
+                    const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+                    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+                    for(const k of [gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);
+                    for(const k of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);
+                    return t;
+                });
+                return {gl,w,h,tex,p,vao,vx,buf,loc:['base','road','labels','mode','size'].map(k=>gl.getUniformLocation(p,k))};
+            }finally{gl.bindTexture(gl.TEXTURE_2D,old);vx.bindVertexArrayOES(prev);gl.bindBuffer(gl.ARRAY_BUFFER,ab);}
+        }
+        function valid({gl,w,h}){
+            if(gl.isContextLost()||gl.drawingBufferWidth!==w||gl.drawingBufferHeight!==h||gl.getParameter(gl.FRAMEBUFFER_BINDING))return false;
+            const v=gl.getParameter(gl.VIEWPORT);
+            return !v[0]&&!v[1]&&v[2]===w&&v[3]===h;
+        }
+        function copy(c,i){
+            if(!valid(c))return false;
+            const {gl,w,h}=c,old=gl.getParameter(gl.TEXTURE_BINDING_2D);
+            try{
+                gl.bindTexture(gl.TEXTURE_2D,c.tex[i]);
+                gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
+                return true;
+            }finally{gl.bindTexture(gl.TEXTURE_2D,old);}
+        }
+        function fail(){disabled=true;rt.count('cacheError');free();}
+        function snapshot(gl){
+            if(!rt.nativeThick||gl.__rrFb||disabled)return;
+            invalidate();
+            if(rt.moving||rt.flight||!glr.scene||!glr.cam)return;
+            const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+            if(!w||!h||w*h>8400000){free();return;}
+            if(!valid({gl,w,h}))return;
+            try{
+                if(!glEnsure(gl))return;
+                if(cache&&cache.gl===gl&&!gl.isProgram(cache.p))free();
+                if(!cache||cache.gl!==gl||cache.w!==w||cache.h!==h){
+                    free();cache=make(gl,w,h);
+                }
+                if(copy(cache,0))return {c:cache,id:generation,cam:glr.cam,geo:glr.scene.geo};
+            }catch(e){fail();}
+        }
+        function finish(s){
+            if(!s)return;
+            const {c,id,cam,geo}=s;
+            try{
+                if(!copy(c,1))return;
+                queueMicrotask(()=>{
+                    if(c!==cache||id!==generation||glr.broken)return;
+                    try{Object.assign(c,{cam,geo,ready:copy(c,2)});}catch(e){fail();}
+                });
+            }catch(e){fail();}
+        }
+        function composite({gl,p,vx,vao,tex,loc,w,h},mode){
+            const unit=curAct(gl),prev=curVao(gl,vx),saved=[],mask=gl.getParameter(gl.COLOR_WRITEMASK);
+            const caps=[gl.DEPTH_TEST,gl.STENCIL_TEST,gl.CULL_FACE,gl.SCISSOR_TEST,gl.BLEND,gl.DITHER];
+            const enabled=caps.filter(k=>gl.isEnabled(k));
+            try{
+                tex.forEach((t,j)=>{
+                    gl.activeTexture(gl.TEXTURE0+j);saved.push(gl.getParameter(gl.TEXTURE_BINDING_2D));gl.bindTexture(gl.TEXTURE_2D,t);
+                });
+                enabled.forEach(k=>gl.disable(k));gl.colorMask(true,true,true,true);
+                vx.bindVertexArrayOES(vao);glr.orig.useProgram.call(gl,p);
+                tex.forEach((_,i)=>gl.uniform1i(loc[i],i));gl.uniform1i(loc[3],mode);gl.uniform2f(loc[4],w,h);
+                gl.drawArrays(gl.TRIANGLES,0,3);
+            }finally{
+                saved.forEach((t,j)=>{gl.activeTexture(gl.TEXTURE0+j);gl.bindTexture(gl.TEXTURE_2D,t);});
+                gl.activeTexture(unit);vx.bindVertexArrayOES(prev);gl.colorMask(...mask);enabled.forEach(k=>gl.enable(k));
+            }
+        }
+        function replay(){
+            const c=cache;
+            if(!c||!c.ready||rt.moving||rt.flight||glr.broken||!glr.scene||glr.gl!==c.gl||
+                glr.scene.geo!==c.geo||camMoved(c.cam,glr.cam)||!valid(c))return false;
+            const {gl}=c,prog=gl.getParameter(gl.CURRENT_PROGRAM);
+            try{
+                composite(c,0);
+                let ok=false;
+                try{ok=routeRedraw(gl,true);}catch(e){rt.env=null;}
+                glInject(gl,ok?'marker':'all');
+                composite(c,1);rt.count('cacheHit');return true;
+            }catch(e){glr.shown=null;fail();return false;}
+            finally{glr.orig.useProgram.call(gl,prog);}
+        }
+        return {snapshot,finish,replay,free,invalidate,get ready(){return !!cache?.ready;}};
+    })();
 
     function armGlHook() {
         const w = pageWindow();
@@ -3721,7 +4656,9 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         if (!GL || !GL.prototype || glr.armed) return;
         if (!GM_getValue(KEY_GL, true)) { glr.broken = '已在設定關閉'; return; }
         glr.armed = true;
-        if (GM_getValue(KEY_BG, 'always')) {
+        const mode = getRibbonMode();
+        rt.nativeThick = rt.emph = mode === 'always';
+        if (mode === 'worker') {
             const f = bgLastFail();
             if (f) { bgr.lastFail = f.why; log('背景執行緒做法上次失敗，先用舊做法：', f.why); }
             else if (armBgHook(w)) return;
@@ -3783,14 +4720,16 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
                     if (GL_SIG_OVERLAYS.has(s)) rt.sawOverlay = true;
                     else if (s === GL_SIG_BLIT) { injected = false; rt.newFrame(); }
                     if (glr.newFrame) { glr.newFrame = false; injected = false; rt.newFrame(); }
-                    if (GL_SIG_OVERLAYS.has(s) && !injected) {
+                    if (GL_SIG_OVERLAYS.has(s) && !injected && !(rt.nativeThick && this.__rrFb)) {
                         injected = true;
                         try {
-                            noteCamera(this);   // 一定要在決定畫什麼之前：不然動起來的第一幀還會畫粗色帶
+                            noteCamera(this);
+                            const snap = nativeCache.snapshot(this);
                             let m = rt.overlayMode();
-                            if (m === 'redraw') { let ok = false; try { ok = routeRedraw(this); } catch (e2) { rt.env = null; warn('重畫路線：' + e2.message); } m = ok || rt.everOk ? 'marker' : 'all'; }
-                            if (m === 'thick') { let ok = false; try { ok = routeRedraw(this, true); } catch (e2) { rt.env = null; warn('粗色帶：' + e2.message); } m = ok ? 'marker' : 'all'; }
+                            if (m === 'redraw') { let ok = false; try { ok = routeRedraw(this); } catch (e2) { rt.env = null; warn('重畫路線：' + e2.message); } m = ok ? 'marker' : 'all'; }
+                            if (m === 'thick') { let ok = false; try { ok = routeRedraw(this, true); } catch (e2) { rt.env = null; warn('粗色帶：' + e2.message); } if (!ok) rt.count('batchFallback'); m = ok ? 'marker' : 'all'; }
                             glInject(this, m);
+                            nativeCache.finish(snap);
                         } catch (err) { glBreak('注入：' + err.message); }
                     }
                 } catch (err) { glBreak('useProgram：' + err.message); }
@@ -3833,7 +4772,6 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         track('colorMask', (r, g, b, a) => { glr.cm = [r, g, b, a]; });
         track('depthMask', m => { glr.dm = m; });
         armRouteHook(P, visible);
-        armPointerWatch();
         try { w.__rrRoute = { get state() { return { ver: typeof GM_info !== "undefined" ? GM_info.script.version : "", patched: !!rt.patched, broken: rt.broken, glow: rt.glowBroken, subs: rt.subs.size, why: rt.why, diag: rt.diag, colorHits: rt.colorHits, colorMiss: rt.colorMiss, hover: rt.hover, moving: rt.moving, emph: rt.emph, everOk: rt.everOk }; }, get prof() { const o = {}; for (const k in PROF) o[k] = [Math.round(PROF[k][0]), PROF[k][1]]; return o; }, resetProf() { for (const k in PROF) delete PROF[k]; }, trace(on) { const t = glr.trace; glr.trace = on ? [] : null; return t; } }; } catch (e) { /* 只是診斷 */ }
         // 要求重畫：記下「執行時有畫地圖」的那個 rAF 回呼，之後再排一次。
         // 腳本是 document-start，Google 拿到的就是包過的這個 rAF。
@@ -3892,6 +4830,9 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
     // 光暈由內往外分幾圈畫：轉角處同一個像素會被好幾段線蓋到，模板只認第一個畫到的；
     // 先畫靠近中線的，才不會被隔壁那段的淡邊先佔走、在轉角留下缺口
     const RT_GLOW_RINGS_PX = [5, 8, 11, 14, GL_GLOW_HALF_PX];
+    // [15.02] 拖曳與飛行減少光暈分圈，範圍不變。停穩後以原本五圈重畫。
+    const MOVING_RINGS = [8, GL_GLOW_HALF_PX];
+    const routeRings = () => rt.nativeThick && rt.moving ? MOVING_RINGS : RT_GLOW_RINGS_PX;
     // 粗色帶的每一趟：[rrOn, 線寬 px]
     const RT_PASS_GLOW = 2, RT_PASS_FRAME = 3, RT_PASS_FILL = 4;
     const RT_PASS_WIDTH_PX = { [RT_PASS_GLOW]: GL_GLOW_HALF_PX * 2, [RT_PASS_FRAME]: RIBBON_FRAME_W_PX, [RT_PASS_FILL]: RIBBON_W_PX };
@@ -3903,7 +4844,7 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         slices: new Map(),              // 繪製的 offset → 找到的那一段（快取）
         cls: new Map(),                 // 「版本:offset:段數」→ { geo, sv, k, groups, mask }（mask：每段線段是不是我們的路線，null＝整批都不是）
         ver: 0, bufs: new Map(), locs: new WeakMap(), lastIdx: 0,
-        batches: new Map(),             // 最近看到的導航路線批次 offset → { n, k, frame }（下一幀先畫它們的光暈）
+        batches: new Map(),             // 最近看到的導航路線批次 版本＋offset＋段數 → { off, n, k, frame, buf, ver, prog }（下一幀先畫它們的光暈）
         frameNo: 0,
         why: {},                        // 診斷：次數（頁面上 window.__rrRoute 讀得到）
         style: null,                    // Google 的兩張樣式貼圖（讀出來的像素，見 routeStyle）
@@ -3923,17 +4864,21 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         },
         /** 這一幀可以走取代模式嗎（shader 改寫成功、有色帶要畫、拿得到相機） */
         ready(gl) {
-            return !this.broken && !glr.broken && !!glr.scene && glr.scene.runs.length > 0 && !!glr.cam &&
+            return !this.broken && !glr.broken && !!glr.scene && glr.scene.runs.length > 0 && (this.nativeThick || !!glr.cam) &&
                 this.patched && glEnsure(gl);
         },
         overlayMode() {
+            // [13.02] 先由 Google 自己的線段換色。粗線只在地名之前繪製一次。
+            if (this.nativeThick) {
+                if (this.routeDraws && this.colorOk) this.everOk = true;
+                return this.colorOk && this.env && this.everOk ? 'thick' : 'all';
+            }
             // v1.14.0：滑鼠在底部面板上（含收合成一條時）＝整條蓋上粗色帶（光暈＋掃描線），方便對照格子；
             // 不在面板上＝只換 Google 路線的顏色，粗細跟 Google 一樣，不畫粗色帶
             if (this.emph) { if (this.routeDraws > 0 && this.colorOk) this.cacheScene = glr.scene; return this.env && this.everOk ? 'thick' : 'all'; }
             if (this.routeDraws > 0 && this.colorOk) {
                 this.cacheScene = glr.scene;
-                // 第一次換色成功：開面板時用來頂著的粗 SVG 色帶收掉
-                if (!this.everOk) { this.everOk = true; if (glr.svgHold) { glr.svgHold = false; setTimeout(clearSvgRibbon, 0); } }
+                this.everOk = true;
                 return 'marker';
             }
             // 靜止幀（只貼快取底圖）：快取裡的路線已經是這份色帶的顏色 → 只畫標記點；
@@ -4097,7 +5042,7 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         // 位置物件每次 getUniformLocation 都是新的，不能拿 Google 的和我們的互查（v1.17.0 以前一直查不到）→ 只記「哪些位置叫 k」
         const oLoc = P.getUniformLocation;
         P.getUniformLocation = function (p, name) { const l = oLoc.apply(this, arguments); if (l && name === 'k') glr.kLoc.add(l); return l; };
-        const noteK = (g, l, v) => { if (l && glr.kLoc.has(l) && g.__rrProg) glr.kOf.set(g.__rrProg, v); };
+        const noteK = (g, l, v) => { if (!rt.inRedraw && l && glr.kLoc.has(l) && g.__rrProg) glr.kOf.set(g.__rrProg, v); };
         wrapThis('uniform4fv', (g, a) => noteK(g, a[0], Array.from(a[1]).slice(0, 4)));
         wrapThis('uniform4f', (g, a) => noteK(g, a[0], [a[1], a[2], a[3], a[4]]));
         // 模板狀態自己記（光暈借一個位元，畫完要還原；getParameter 問 GPU 每次約 120 µs）
@@ -4197,7 +5142,7 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         const vbuf = rec ? rec.buf : gl.getVertexAttrib(L.v, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
         const sub = findSub(vbuf, off, n * 20);
         lap('find');
-        if (!sub) { rt.count('noData'); rtDiag({ off, n, noData: true }); return 'skip'; }
+        if (!sub) { rt.count('noData'); rtDiag({ off, n, noData: true }); return 'fail'; }
         const sc = glr.scene, geo = routeGeo(sc);
         lap('geo');
         // 這批是不是我們的路線：只看形狀（同一條路線換欄不用重判）；每批資料（offset＋版本）只判一次
@@ -4206,10 +5151,12 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         // 鍵要含版本與段數：不同緩衝的 offset 會重複，只用 offset 會互相蓋掉、每幀重算
         const ck = sub.ver + ':' + off + ':' + n;
         let c = rt.cls.get(ck);
+        const tileK = curK(gl, prog, L);
+        if (c && tileK.some((v,i) => v !== c.k[i])) c = null;
         if (!c || c.geo !== geo || c.sv !== rt.styleVer) {
             if (!c) {
                 if (rt.cls.size > RT_CLS_MAX) rt.cls.clear();
-                rt.cls.set(ck, c = { k: curK(gl, prog, L), groups: segGroups(sub.bytes, n), mask: null });
+                rt.cls.set(ck, c = { k: Array.from(tileK), groups: segGroups(sub.bytes, n), mask: null });
                 lap('group');
             }
             const info = c.geo ? null : {};       // 細節只記第一次：重查時每批都組字串太慢
@@ -4225,7 +5172,11 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         if (!c.mask) { rt.count('notRoute'); lap('skip'); return 'skip'; }
         const e = routeLevelBuf(gl, off, sub, n, c.k, sc, geo, c.mask);
         lap('levels');
-        rt.batches.set(off, { n, k: c.k, mask: c.mask, frame: rt.frameNo, buf: vbuf });
+        // [13.02] 同一 offset 可屬不同緩衝，飛行切換圖磚時只保留新一幀。
+        if (rt.okFrame !== rt.frameNo || rt.batchGeo !== sc.geo) {
+            rt.batches.clear(); rt.batchGeo = sc.geo;
+        }
+        rt.batches.set(ck, { off, n, prog, ver:sub.ver, k:c.k, mask:c.mask, frame:rt.frameNo, buf:vbuf });
         routeUniforms(gl, L, sc.pal);
         lap('uniforms');
         // 畫進 Google 的暫存畫布（framebuffer，圖磚快取）時不畫光暈：光暈一次畫所有批次、用的是畫面上的位置，
@@ -4295,14 +5246,13 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
      * pass＝1：照 Google 的粗細換色；2～4：粗色帶的光暈、外框、填色（光暈用模板位元讓每像素只畫一次，接頭重疊不會變深，畫完清掉這個位元）。
      * 呼叫前要先換到我們自己的 VAO（routeRedraw）：每批把 v／w／x 三個屬性指到那一批、k 換成那一批的。
      */
-    function drawRouteBatches(gl, E, pass) {
+    function drawRouteBatches(gl, E, pass, list) {
         const { ext, draw, prog, L, mode, count } = E;
-        // 只畫最近一次有畫路線的那一幀看到的批次：更早的是別的縮放級、別的位置留下的，緩衝可能已經換成別的線
-        const list = [...rt.batches.entries()].filter(([, b]) => b.frame === rt.okFrame);
+        // 共用本次重畫已驗證的線段清單，避免每一圈重新比對與上傳。
         if (!list.length) return 0;
         const glow = pass === RT_PASS_GLOW, thick = pass >= RT_PASS_GLOW;
         const savedIdx = rt.lastIdx;
-        const sc = glr.scene, geo = routeGeo(sc);
+
         const kNow = curK(gl, prog, L);
         const savedAB = curAB(gl);
         const S = rt.stencil, sOn = isOn(gl, gl.STENCIL_TEST), bOn = isOn(gl, gl.BLEND);
@@ -4323,13 +5273,9 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
                 glr.orig.uniform1f.call(gl, L.PR, gl.canvas.width / (gl.canvas.clientWidth || gl.canvas.width));
             }
             glr.orig.uniform1f.call(gl, L.on, pass);
-            for (const ring of glow ? RT_GLOW_RINGS_PX : [0]) {
+            for (const ring of glow ? routeRings() : [0]) {
             if (glow) glr.orig.uniform1f.call(gl, L.ring, ring);
-            rt.lastIdx = 0;
-            for (const [off, b] of list) {
-                const sub = findSub(b.buf, off, b.n * 20);
-                if (!sub) continue;
-                const e = routeLevelBuf(gl, off, sub, b.n, b.k, sc, geo, b.mask);
+            for (const {off,b,e} of list) {
                 // 用這一批自己的緩衝：offset 在不同緩衝會重複，拿目前綁的緩衝去畫別批的 offset 會畫出別的線段
                 // （2026-12-09 實機：光暈畫到山上的溪流、沒有本體的光暈片段）
                 gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
@@ -4394,8 +5340,15 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
     function routeRedraw(gl, thick = false) {
         const E = rt.env;
         if (!E || E.gl !== gl || !rt.batches.size || rt.broken || !glr.scene) return false;
-        // Google 後來畫過線條、裡面沒有我們的路線、而且地圖真的移動過＝路線不在畫面上，沒有東西要畫
-        if (rt.progFrame !== rt.okFrame && camMoved(rt.okCam, glr.cam)) return true;
+        // [13.02] 失效的批次不能當成「已完成」。先檢查全部，再畫第一圈光暈。
+        if (rt.batchGeo !== glr.scene.geo || camMoved(rt.okCam, glr.cam) || !rt.colorOk ||
+            !gl.isProgram(E.prog) || !gl.isBuffer(E.corner.buf) || E.tex.some(([,t])=>t && !gl.isTexture(t))) return false;
+        const list=[];
+        for (const b of rt.batches.values()) {
+            const sub = findSub(b.buf, b.off, b.n * 20);
+            if (b.frame !== rt.okFrame || b.prog !== E.prog || !sub || b.ver !== sub.ver || !gl.isBuffer(b.buf)) return false;
+            list.push({off:b.off,b,sub});
+        }
         const vx = glr.vaoExt;
         const sv = { prog: gl.getParameter(gl.CURRENT_PROGRAM), vao: gl.getParameter(vx.VERTEX_ARRAY_BINDING_OES),
             act: gl.getParameter(gl.ACTIVE_TEXTURE), depth: gl.isEnabled(gl.DEPTH_TEST), blend: gl.isEnabled(gl.BLEND),
@@ -4422,19 +5375,31 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
                 m: gl.getUniformLocation(E.prog, 'm'), n: gl.getUniformLocation(E.prog, 'n'), p: gl.getUniformLocation(E.prog, 'p') });
             if (!cam || !cam.hi || !U.l || !U.m || !U.n || !U.p) return false;
             camSaved = { l: gl.getUniform(E.prog, U.l), m: gl.getUniform(E.prog, U.m), n: gl.getUniform(E.prog, U.n), p: gl.getUniform(E.prog, U.p) };
-            gl.uniform3fv(U.l, cam.hi); gl.uniform3fv(U.m, cam.lo);
+            glr.orig.uniform3fv.call(gl,U.l,cam.hi); glr.orig.uniform3fv.call(gl,U.m,cam.lo);
             glr.orig.uniformMatrix4fv.call(gl, U.n, false, cam.M); glr.orig.uniform1f.call(gl, U.p, cam.S);
             gl.enable(gl.BLEND);
             gl.blendEquation(gl.FUNC_ADD);
             gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            for (const pass of thick ? [RT_PASS_GLOW, RT_PASS_FRAME, RT_PASS_FILL] : [1]) drawRouteBatches(gl, E, pass);
+            // 同一偏移可出現在不同圖磚。重複者使用獨立的暫存位置，避免互相覆寫。
+            const savedIdx=rt.lastIdx,used=new Set(),sc=glr.scene,geo=routeGeo(sc);
+            try {
+                rt.lastIdx=0;
+                for(let i=0;i<list.length;i++){
+                    const item=list[i],{off,b,sub}=item;
+                    const slot=used.has(off)?-1-i:off;
+                    used.add(off);
+                    item.e=routeLevelBuf(gl,slot,sub,b.n,b.k,sc,geo,b.mask);
+                }
+            } finally {rt.lastIdx=savedIdx;}
+            for (const pass of thick ? [RT_PASS_GLOW, RT_PASS_FRAME, RT_PASS_FILL] : [1])
+                if (!drawRouteBatches(gl, E, pass, list)) return false;
             rt.count(thick ? 'thick' : 'redraw');
             return true;
         } finally {
             rt.inRedraw = false;
             if (camSaved) {
                 const U = E.L.cam;
-                gl.uniform3fv(U.l, camSaved.l); gl.uniform3fv(U.m, camSaved.m);
+                glr.orig.uniform3fv.call(gl,U.l,camSaved.l); glr.orig.uniform3fv.call(gl,U.m,camSaved.m);
                 glr.orig.uniformMatrix4fv.call(gl, U.n, false, camSaved.n); glr.orig.uniform1f.call(gl, U.p, camSaved.p);
             }
             texSaved.forEach(([un, t]) => { gl.activeTexture(gl.TEXTURE0 + un); gl.bindTexture(gl.TEXTURE_2D, t); });
@@ -4820,7 +5785,7 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
     function glBreak(why) {
         if (glr.broken) return;
         glr.broken = why;
-        warn('WebGL 模式停用，改回 SVG 疊加：' + why);
+        warn('WebGL 模式停用，僅顯示表格：' + why);
         setTimeout(() => { try { drawRibbon(); } catch (e) { /* 面板可能已關 */ } }, 0);
     }
 
@@ -4871,6 +5836,8 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         const cam = glr.cam;
         // 只比畫到螢幕上的那幾幀：Google 載圖磚時會用別的相機畫進暫存畫布（framebuffer），拿來比會誤判成地圖在動
         if (!cam || gl.__rrFb) return;
+        // [14.01] 僅保存可見畫面相機供首次取景驗收，不改變色帶的繪製。
+        glr.fitFrame = {cv:gl.canvas,cam,at:performance.now()};
         if (!rt.lastCam) rt.lastCam = cam;
         else if (camMoved(rt.lastCam, cam)) { rt.lastCam = cam; markMapMoving(); }
     }
@@ -4881,11 +5848,10 @@ try{self.importScripts(base.href)}catch(e){self.__wigwFatal=String(e&&e.message|
         if (cam && !gl.__rrFb) { glr.shown = wantShown(); glr.redrawTries = 0; }
         glr.frame++;
         glr.injectedAt = performance.now();
-        if (glr.svgHold) { glr.svgHold = false; setTimeout(clearSvgRibbon, 0); }
         if (mode === 'glow') rt.glowDone = true;
         const sc = glr.scene;
         if (!cam || !sc || !sc.runs.length) return;
-        if (mode === 'marker' && rt.moving) return;   // 移動中只有路線換色，標記點也等停穩再畫
+        if (mode === 'marker' && (rt.moving || !sc.marker)) return;   // 移動中只有路線換色，標記點也等停穩再畫
         if (!glEnsure(gl)) return;
         const canvas = gl.canvas;
         const cssW = canvas.clientWidth || canvas.width;
@@ -5144,19 +6110,15 @@ void main(){
         return arr;
     }
 
-    /** 要 Google 重畫一幀（色帶內容變了但地圖沒動時）；等不到就先用 SVG 頂著 */
     /**
      * 粗色帶要不要畫＝滑鼠在面板上、而且地圖沒在移動（v1.14.1 使用者要求：縮放、飛到某點的過程中只換色，
      * 停下來、滑鼠還在面板上才再顯示光暈＋掃描線）
      */
     function updateEmph() {
-        const on = !!rt.hover && !rt.moving;
+        const on = rt.nativeThick || (!!rt.hover && !rt.moving);
         if (rt.emph === on) return;
         rt.emph = on;
         try {
-            // 收掉頂著的粗 SVG 色帶（換色成功過才收：換色從沒成功時 SVG 是唯一的色帶，收了會整條不見——test_ribbon 抓到）
-            // 移動中的那種錯位殘影由 markMapMoving 負責收（v1.14.2 使用者截圖）
-            if (!on && rt.everOk && glr.svgHold) { glr.svgHold = false; clearSvgRibbon(); }
             glRequestRedraw();
         } catch (e) { /* 只影響重畫時機 */ }
     }
@@ -5175,6 +6137,8 @@ void main(){
             if (rt.flight || late) { armSettle(); return; }
             rt.moving = false;
             updateEmph();
+            // [13.04] 停穩後取得可供滑鼠換欄的最後一幀，飛行途中不催動畫。
+            if (rt.nativeThick && glr.scene && !nativeCache.ready) glr.shown = null;
             if (glLive() && !glShownLatest()) glRequestRedraw();
         }, MOVE_SETTLE_MS);
     }
@@ -5193,7 +6157,7 @@ void main(){
         armSettle();
         if (!rt.moving) {
             rt.moving = true;
-            if (glr.svgHold) { glr.svgHold = false; clearSvgRibbon(); }   // 不管滑鼠在哪，移動中一律不留 SVG 色帶
+            nativeCache.invalidate();
             updateEmph();
         }
     }
@@ -5203,8 +6167,8 @@ void main(){
     async function quietBeforeMove() {
         const tok = rt.flight = ++rt.flightSeq;
         markMapMoving();
-        if (bgr.ready) return tok;      // 粗色帶貼在地圖上一起動，不用先收掉
-        if (!glLive()) { noteMapActivity(false); return tok; }   // SVG 色帶不會跟著地圖動：先淡出，飛完再畫
+        if (bgr.ready || rt.nativeThick) return tok;      // 粗色帶貼在地圖上一起動，不用先收掉
+        if (!glLive()) return tok;
         const f0 = glr.frame;
         glRequestRedraw(true);
         for (let t = 0; t < GL_REDRAW_WAIT_MS && glr.frame === f0; t += 16) await wait(16);
@@ -5224,27 +6188,18 @@ void main(){
             if (glShownLatest()) return;
             if (rt.moving && !now) return;      // 移動中 Google 自己每幀都在畫，停穩時會再檢查一次
             clearTimeout(glr.retryTimer);
-            if (!now && performance.now() - glr.injectedAt < GL_BUSY_MS) {
+            if (rt.nativeThick && nativeCache.replay()) return;
+            if (!now && !rt.hover && performance.now() - glr.injectedAt < GL_BUSY_MS) {
                 // 只略過不補的話，地圖剛停下時常常就沒有下一幀了，舊內容會一直留著
                 glr.retryTimer = setTimeout(glRequestRedraw, GL_BUSY_MS + 20);
                 return;
             }
-            const before = glr.frame;
-            if (!askGoogleToDraw() && glr.tick) { glr.newFrame = true; glr.tick(t); }
+            if (!askGoogleToDraw()) wakeMap();
             clearTimeout(glr.holdTimer);
             glr.holdTimer = setTimeout(() => {
-                if (glr.frame !== before || !state.active || rt.moving) return;
-                // SVG 色帶是照網址的位置與級數畫的，網址比地圖慢更新（實測飛行後慢約 0.6 秒）：
-                // 這時畫會拿舊級數把整圈路線縮成一小圈疊在地圖上（2026-12-17）。
-                // 所以能請 Google 重畫時（換色成功過）一律不用 SVG，再請一次就好；真的要用也要先確定網址跟上了。
-                if ((rt.everOk && findFrameAsker()) || !urlMatchesMap()) {
-                    if ((glr.redrawTries = (glr.redrawTries || 0) + 1) <= GL_REDRAW_TRIES) glRequestRedraw();
-                    return;
-                }
-                // 滑鼠不在面板上、而且換色成功過：不拿粗的 SVG 色帶頂著（使用者要平常只看到換色、跟 Google 一樣粗）
-                if (!rt.emph && rt.everOk) return;
-                glr.svgHold = true;
-                drawSvgRibbon();
+                if (glShownLatest() || !state.active || rt.moving || glr.broken) return;
+                wakeMap();
+                if ((glr.redrawTries = (glr.redrawTries || 0) + 1) <= GL_REDRAW_TRIES) glRequestRedraw();
             }, GL_REDRAW_WAIT_MS);
         });
     }
@@ -5268,11 +6223,6 @@ void main(){
         return k > 0 ? Math.log2(c.S / k / 256) : null;
     }
 
-    /** 網址的位置與級數跟地圖真正的一不一樣（拿不到相機時只能相信網址） */
-    function urlMatchesMap() {
-        const vp = readViewport();
-        return glZoom() === null || (!!vp && drawnAt(vp.lat, vp.lon, vp.zoom));
-    }
 
     /** 地圖最近畫出來的那一幀，是不是就在這個位置與級數（拿不到相機時當作是） */
     function drawnAt(lat, lon, zoom) {
@@ -5294,6 +6244,20 @@ void main(){
      * 還會多畫二十幾幀——使用者捲完滾輪、滑鼠移到面板上，地圖就自己跳一下（2026-12-17）。
      * 地圖靜止時只重跑它的 rAF 回呼是不會畫的，所以不能用那個代替。
      */
+    // 若 Google 沒有排新幀，模擬一次無按鍵的畫布游標移動，僅喚醒地圖，不變更視野。
+    let lastWake=-Infinity;
+    function wakeMap(){
+        if(rt.flight||rt.moving||document.hidden||performance.now()-lastWake<90)return;
+        const cv=findMapCanvas();if(!cv)return;
+        const w=pageWindow(),r=cv.getBoundingClientRect();
+        const x=r.left+r.width/2+Math.floor(performance.now()/90)%2,y=r.bottom-12;
+        lastWake=performance.now();
+        const init={bubbles:true,view:w,buttons:0,clientX:x,clientY:y};
+        try{
+            if(w.PointerEvent)cv.dispatchEvent(new w.PointerEvent('pointermove',{...init,pointerType:'mouse',pointerId:1}));
+            cv.dispatchEvent(new w.MouseEvent('mousemove',init));
+        }catch(e){ /* 保留正常地圖幀 */ }
+    }
     function askGoogleToDraw() {
         const f = findFrameAsker();
         if (!f) return false;
@@ -5347,17 +6311,20 @@ void main(){
     const FRAME_ASKER_DEPTH = 6, FRAME_ASKER_MAX = 20000;
     const FRAME_ASKER_RETRY_MS = 2000;   // 找不到時隔這麼久才再找
 
-    /** 使用者自己動地圖時，收掉我們等著的那趟飛行 */
+
     function armPointerWatch() {
-        // 使用者自己動地圖會中斷 Google 的飛行，不一定會通知「飛完了」→ 不再等它
-        const userTakesOver = e => { if (e.isTrusted && rt.flight && e.target === findMapCanvas()) endFlight(); };
-        document.addEventListener('pointerdown', userTakesOver, true);
-        document.addEventListener('wheel', userTakesOver, { capture: true, passive: true });
+        // 地圖事件可能落在控制項或畫布父層。表格內滑動、腳本合成事件不算接管。
+        const userTakesOver = e => {
+            if (!e.isTrusted || !state.active || state.panel?.contains(e.target)) return;
+            if (e.type==='keydown' && !/^(Arrow|Page|Home|End|Escape|[+=-])/.test(e.key)) return;
+            state.userMoves=(state.userMoves||0)+1;
+            state.focusSeq++;
+            if (rt.flight) endFlight();
+        };
+        for (const type of ['pointerdown','wheel','keydown','touchstart'])
+            window.addEventListener(type,userTakesOver,{capture:true,passive:true});
     }
 
-    function clearSvgRibbon() {
-        if (state.ribbon) state.ribbon.el.innerHTML = '';
-    }
 
     /** drawRibbon 在 WebGL 模式下：把要畫的東西換成世界座標交給注入那邊 */
     function glSetScene(view) {
@@ -5367,19 +6334,28 @@ void main(){
         };
         const ci = shownColumn(view);
         const tl = view.timeline;
-        const runs = [];
-        let cur = null, last = null;
-        for (let i = 0; i < tl.length; i++) {
-            const node = view.pointNode[i];
-            const p = toW(tl[i].lat, tl[i].lon);
-            if (!cur || cur.node !== node) {
-                const c = view.cells[node][ci];
-                cur = { node, level: c ? c.level : null, pts: last ? [last] : [] };
-                runs.push(cur);
+        // 經緯度只投影一次，換出發時刻只更新各路段的級數。
+        if (!view.worldRuns || view.worldTimeline !== tl || view.worldNodes !== view.pointNode) {
+            const geometry = [];
+            let cur = null, last = null;
+            for (let i = 0; i < tl.length; i++) {
+                const node = view.pointNode[i];
+                const p = toW(tl[i].lat, tl[i].lon);
+                if (!cur || cur.node !== node) {
+                    cur = { node, pts: last ? [last] : [] };
+                    geometry.push(cur);
+                }
+                cur.pts.push(p);
+                last = p;
             }
-            cur.pts.push(p);
-            last = p;
+            view.worldRuns = geometry;
+            view.worldTimeline = tl;
+            view.worldNodes = view.pointNode;
         }
+        const runs = view.worldRuns.map(({ node, pts }) => {
+            const c = view.cells[node][ci];
+            return { node, pts, level: c ? c.level : null };
+        });
         let marker = null;
         if (view.hoverRow != null && view.hoverCol != null) {
             const n = view.nodes[view.hoverRow];
@@ -5388,254 +6364,22 @@ void main(){
         glr.scene = { runs, pal: currentPalette(), marker, geo: tl };
     }
 
-    function ensureRibbon() {
-        const canvas = findMapCanvas();
-        const rb = state.ribbon;
-        if (rb && rb.el.isConnected && (!canvas || rb.el.parentElement === canvas.parentElement)) return rb;
-        const el = rb ? rb.el : document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        el.id = PREFIX + '-ribbon';
-        el.setAttribute('aria-hidden', 'true');
-        el.style.cssText = 'left:0;top:0;pointer-events:none;overflow:visible;' +
-            `transition:opacity ${RIBBON_FADE_MS}ms ease;opacity:${rb && rb.faded ? 0 : 1};` +
-            (canvas ? 'position:absolute' : 'position:fixed;z-index:1');
-        if (canvas) canvas.after(el); else document.body.appendChild(el);
-        if (rb) { rb.cache = null; return rb; }
-        state.ribbon = { el, drawnKey: null, seenKey: null, cache: null, faded: false, pressed: false, lastActivity: 0,
-            pollKey: null, pollTimer: null };
-        return state.ribbon;
-    }
+    const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 
     function removeRibbon() {
-        if (glr.scene) { glr.scene = null; glr.svgHold = false; glRequestRedraw(); }
-        if (!state.ribbon) return;
-        clearTimeout(state.ribbon.pollTimer);
-        state.ribbon.el.remove();
-        state.ribbon = null;
+        nativeCache.free();
+        if (glr.scene) { glr.scene = null; glRequestRedraw(); }
+        rt.batches.clear(); rt.batchGeo = rt.cacheScene = null;
     }
 
-    /** 路線投影到螢幕的點，依「這一段屬於哪一列」切成幾條；同一個視野只算一次 */
-    function projectedRuns(view, rb) {
-        const key = viewportKey() + '|' + innerWidth + 'x' + innerHeight;
-        if (rb.cache && rb.cache.key === key && rb.cache.view === view) return rb.cache.runs;
-        const proj = screenProjector();
-        if (!proj) return null;
-        const tl = view.timeline;
-        const runs = [];
-        let cur = null, last = null;
-        for (let i = 0; i < tl.length; i++) {
-            const node = view.pointNode[i];
-            const p = proj(tl[i].lat, tl[i].lon);
-            if (!cur || cur.node !== node) {
-                // 新的一段從上一段的最後一點接起，兩段之間才不會斷開
-                cur = { node, pts: last ? [last] : [] };
-                runs.push(cur);
-            } else if (i < tl.length - 1 && last &&
-                Math.abs(p.x - last.x) < RIBBON_MIN_STEP_PX && Math.abs(p.y - last.y) < RIBBON_MIN_STEP_PX) {
-                continue;
-            }
-            cur.pts.push(p);
-            last = p;
-        }
-        rb.cache = { key, view, runs };
-        return runs;
-    }
-
-    const svgPath = pts => pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('');
-
-
-    const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-    const mixHex = (a, b, t) => {
-        const A = hexRgb(a), B = hexRgb(b);
-        return 'rgb(' + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',') + ')';
-    };
-    /** 連續級數 x（0～3，可有小數）在色票上的顏色：相鄰兩級之間線性內插 */
-    const colorAtLevel = (cols, x) => {
-        const i = Math.min(cols.length - 2, Math.floor(x));
-        return mixHex(cols[i], cols[i + 1], Math.min(1, Math.max(0, x - i)));
-    };
-
-    /**
-     * 色帶的 SVG 圖層：光暈 → 外框 → 填色 → 掃描線。
-     * runs：[{ pts:[{x,y}], level:0～3｜null(無資料) }]，相鄰兩段共用接點。
-     *
-     * 交界前後 RIBBON_BLEND_PX/2 內把級數當連續值內插，切成 RIBBON_PIECE_PX 小段各自上色；
-     * 交界以外整段同色，合成一條 path（點數少，接縫也不會有圓頭疊出的深淺）。
-     * 外框全部畫完才畫填色：外框的圓頭才不會壓到前一段的填色。
-     * 無資料那段不內插（灰色混紫色沒有意義），也不發光。
-     */
-    function ribbonLayers(runs) {
-        const pal = currentPalette();
-        // 攤平成一條折線，記下每個點的累積長度與交界位置
-        const pts = [], lv = [];
-        const bounds = [];            // { s, from, to }
-        let s = 0;
-        runs.forEach((r, ri) => {
-            // 交界＝這一段的第一個點，也就是上一段的最後一點
-            if (ri > 0 && pts.length && runs[ri - 1].level !== r.level) {
-                bounds.push({ s, from: runs[ri - 1].level, to: r.level });
-            }
-            r.pts.forEach((p, k) => {
-                if (ri > 0 && k === 0 && pts.length) return;   // 接點跟上一段重複
-                if (pts.length) s += Math.hypot(p.x - pts[pts.length - 1].x, p.y - pts[pts.length - 1].y);
-                pts.push({ x: p.x, y: p.y, s });
-                lv.push(r.level);
-            });
-        });
-        const half = RIBBON_BLEND_PX / 2;
-        // 某距離的級數：交界附近線性過渡；有一邊是無資料就硬接
-        const levelAt = (d, own) => {
-            for (const b of bounds) {
-                if (b.from == null || b.to == null) continue;
-                if (Math.abs(d - b.s) < half) return b.from + (b.to - b.from) * (d - (b.s - half)) / RIBBON_BLEND_PX;
-            }
-            return own;
-        };
-        // 切小段：交界附近每 RIBBON_PIECE_PX 一段，其他整條線段一段
-        const pieces = [];            // { a:{x,y}, b:{x,y}, x }
-        for (let i = 1; i < pts.length; i++) {
-            const p0 = pts[i - 1], p1 = pts[i];
-            const len = p1.s - p0.s;
-            if (len <= 0) continue;
-            const own = lv[i];
-            const near = bounds.some(b => b.from != null && b.to != null && p0.s < b.s + half && p1.s > b.s - half);
-            const n = near ? Math.max(1, Math.ceil(len / RIBBON_PIECE_PX)) : 1;
-            for (let k = 0; k < n; k++) {
-                const t0 = k / n, t1 = (k + 1) / n;
-                const a = { x: p0.x + (p1.x - p0.x) * t0, y: p0.y + (p1.y - p0.y) * t0 };
-                const b = { x: p0.x + (p1.x - p0.x) * t1, y: p0.y + (p1.y - p0.y) * t1 };
-                pieces.push({ a, b, x: own == null ? null : levelAt(p0.s + len * (t0 + t1) / 2, own) });
-            }
-        }
-        // 相鄰同色的小段合成一條 path
-        const groups = [];
-        for (const pc of pieces) {
-            const key = pc.x == null ? 'na' : pc.x.toFixed(2);
-            const g = groups[groups.length - 1];
-            if (g && g.key === key) g.d.push('L' + pc.b.x.toFixed(1) + ' ' + pc.b.y.toFixed(1));
-            else groups.push({ key, x: pc.x, d: ['M' + pc.a.x.toFixed(1) + ' ' + pc.a.y.toFixed(1),
-                'L' + pc.b.x.toFixed(1) + ' ' + pc.b.y.toFixed(1)] });
-        }
-        const cap = 'fill="none" stroke-linecap="round" stroke-linejoin="round"';
-        // 光暈的小段用平頭：半透明的圓頭彼此重疊會疊出更亮的點（交界處一顆顆亮斑），模糊後看不出缺角
-        const capButt = 'fill="none" stroke-linecap="butt" stroke-linejoin="round"';
-        const layer = (w, colFn, extra, caps = cap) => groups.map(g => {
-            const col = colFn(g.x);
-            return col ? `<path d="${g.d.join('')}" stroke="${col}" stroke-width="${w}" ${caps} ${extra(g.x) || ''}/>` : '';
-        }).join('');
-        const out = [];
-        const id = PREFIX + '-rb';
-        out.push(`<defs><filter id="${id}-glow" x="-50%" y="-50%" width="200%" height="200%">` +
-            `<feGaussianBlur stdDeviation="${RIBBON_GLOW_BLUR_PX}"/></filter>` +
-            `<pattern id="${id}-scan" width="4" height="${RIBBON_SCAN_PITCH_PX}" patternUnits="userSpaceOnUse">` +
-            `<rect width="4" height="1" fill="#000" fill-opacity="${RIBBON_SCAN_ALPHA}"/></pattern>` +
-            `<mask id="${id}-mask"><path d="${svgPath(pts)}" stroke="#fff" stroke-width="${RIBBON_FRAME_W_PX}" ${cap}/></mask></defs>`);
-        // 光暈：強度依連續級數內插（第 1 級也有）
-        const alphaAt = x => {
-            const i = Math.min(2, Math.floor(x));
-            return RIBBON_GLOW_ALPHA[i] + (RIBBON_GLOW_ALPHA[i + 1] - RIBBON_GLOW_ALPHA[i]) * Math.min(1, x - i);
-        };
-        out.push(`<g filter="url(#${id}-glow)">` + layer(RIBBON_FRAME_W_PX + RIBBON_GLOW_EXTRA_PX,
-            x => x == null ? null : pal.fill[2], x => `stroke-opacity="${alphaAt(x).toFixed(2)}"`, capButt) + '</g>');
-        out.push(layer(RIBBON_FRAME_W_PX, x => x == null ? RAIN_NA_OUT : colorAtLevel(pal.out, x), () => ''));
-        out.push(layer(RIBBON_W_PX, x => x == null ? RAIN_NA_COLOR : colorAtLevel(pal.fill, x), () => ''));
-        // S1 掃描線：整片橫線，只留色帶範圍內
-        if (pts.length > 1) {
-            const xs = pts.map(p => p.x), ys = pts.map(p => p.y), pad = RIBBON_FRAME_W_PX;
-            const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad;
-            out.push(`<rect x="${x0.toFixed(0)}" y="${y0.toFixed(0)}" width="${(Math.max(...xs) + pad - x0).toFixed(0)}" ` +
-                `height="${(Math.max(...ys) + pad - y0).toFixed(0)}" fill="url(#${id}-scan)" mask="url(#${id}-mask)"/>`);
-        }
-        return out;
-    }
-
-    /** 照目前顯示的那一欄重畫色帶；指到某格時另外標出那個點 */
-    /**
-     * 重畫色帶：WebGL 模式就把資料交給注入那邊並要求 Google 重畫一幀；否則畫 SVG 疊加。
-     */
+    // [10.06] 初始、鎖定與滑過共用同一個 WebGL 場景和相機。首幀尚未到達也保留最新時段。
     function drawRibbon() {
         const view = state.view;
-        const ok = state.active && view && view.timeline && view.timeline.length &&
-            !state.routeMismatch && mapShowsRoute();
-        if (glLive()) {
-            glr.scene = null;
-            if (ok) glSetScene(view);
-            if (!glr.svgHold) clearSvgRibbon();
-            glRequestRedraw();
-            return;
-        }
-        drawSvgRibbon();
-    }
-
-    function drawSvgRibbon() {
-        const view = state.view;
-        if (!state.active || !view || !view.timeline || !view.timeline.length) {
-            if (state.ribbon) state.ribbon.el.innerHTML = '';
-            return;
-        }
-        const rb = ensureRibbon();
-        // 對不上 Google 畫面上那條時寧可不畫，也不畫錯的
-        if (state.routeMismatch) { rb.el.innerHTML = ''; return; }
-        // 進了街景之類路線地圖不在的畫面：色帶收起來，資料留著
-        rb.el.style.display = mapShowsRoute() ? '' : 'none';
-        if (rb.faded) return;                      // 地圖操作中，等穩定後由 settleRibbon 重畫
-        const runs = projectedRuns(view, rb);
-        if (!runs) { rb.el.innerHTML = ''; return; }
-        // 投影出來的是視窗座標；色帶在畫布的容器裡，要扣掉容器的位置（實測是 0,0，但不寫死）
-        const host = rb.el.parentElement.getBoundingClientRect();
-        const ox = rb.el.style.position === 'fixed' ? 0 : host.left;
-        const oy = rb.el.style.position === 'fixed' ? 0 : host.top;
-        rb.el.setAttribute('width', Math.round(rb.el.style.position === 'fixed' ? innerWidth : host.width));
-        rb.el.setAttribute('height', Math.round(rb.el.style.position === 'fixed' ? innerHeight : host.height));
-        rb.el.setAttribute('viewBox', `${ox} ${oy} ${rb.el.getAttribute('width')} ${rb.el.getAttribute('height')}`);
-        const ci = shownColumn(view);
-        const parts = [];
-        parts.push(...ribbonLayers(runs.map(r => {
-            const c = view.cells[r.node][ci];
-            return { pts: r.pts, level: c ? c.level : null };
-        })));
-        if (view.hoverRow != null && view.hoverCol != null) {
-            const n = view.nodes[view.hoverRow];
-            const proj = screenProjector();
-            if (proj) {
-                const p = proj(n.lat, n.lon);
-                parts.push(`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${MARK_R_PX}" fill="#fff" ` +
-                    `fill-opacity=".85" stroke="#202124" stroke-width="3"/>` +
-                    `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="#202124"/>`);
-            }
-        }
-        rb.el.innerHTML = parts.join('');
-        rb.drawnKey = viewportKey();
-    }
-
-    /**
-     * 地圖被操作了：先淡出，等網址穩定再重畫。
-     * 網址是唯一讀得到的視野來源，拖動中它不會變——拿舊網址畫只會跟地圖錯開。
-     * @param pressed 是按下（拖動可能還在進行，放開前都不重畫）
-     */
-    function noteMapActivity(pressed) {
-        const rb = state.ribbon;
-        if (!rb) return;
-        if (glLive()) return;                      // 畫在地圖裡：每一幀都跟著畫，不用淡出
-        if (pressed) rb.pressed = true;
-        rb.lastActivity = Date.now();
-        if (!rb.faded) { rb.faded = true; rb.el.style.opacity = '0'; }
-        if (!rb.pollTimer) rb.pollTimer = setTimeout(settleRibbon, RIBBON_POLL_MS);
-    }
-
-    function settleRibbon() {
-        const rb = state.ribbon;
-        if (!rb) return;
-        rb.pollTimer = null;
-        const key = viewportKey();
-        const quiet = !rb.pressed && Date.now() - rb.lastActivity >= RIBBON_IDLE_MS;
-        if (!quiet || key !== rb.pollKey) {
-            rb.pollKey = key;
-            rb.pollTimer = setTimeout(settleRibbon, RIBBON_POLL_MS);
-            return;
-        }
-        rb.faded = false;
-        drawRibbon();
-        rb.el.style.opacity = '1';
+        glr.scene = null;
+        if (!glr.broken && state.active && view && view.timeline && view.timeline.length &&
+            !state.routeMismatch && mapShowsRoute()) glSetScene(view);
+        glr.redrawTries = 0;
+        glRequestRedraw();
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -5839,7 +6583,7 @@ void main(){
                 try { o = P[m]; } catch (e) { continue; }
                 if (typeof o !== 'function' || o.__rrCam) continue;
                 const w = function (...a) {
-                    if (!nativeCam.view && this && camArrayOf(this)) nativeCam.view = this;
+                    if (this && typeof this.moveTo==='function' && !nativeCam.view && camArrayOf(this)) nativeCam.view=this;
                     return o.apply(this, a);
                 };
                 w.__rrCam = true;
@@ -5863,21 +6607,22 @@ void main(){
      * 用 Google 的鏡頭動畫把畫面中心移到 (lat, lon)、縮放到 zoom（可有小數）。
      * 成功（動畫跑完）回 true；拿不到實例或出錯回 false（呼叫端退回舊做法）。
      */
-    async function nativeFlyTo(lat, lon, zoom) {
+    async function nativeFlyTo(lat, lon, zoom, alive = () => true, fit = null) {
         if (nativeCam.broken) return false;
         armNativeCamera();
         // 實例要等 Google 畫下一幀才拿得到（載入時早就包好，通常已經有了）；還沒有就最多等 1 秒
-        for (let i = 0; i < 20 && !nativeCam.view; i++) await wait(50);
+        for (let i = 0; i < 20 && alive() && !nativeCam.view; i++) await wait(50);
         if (!nativeCam.view) writeDiag({ step: 'native-miss', armed: nativeCam.armed });
         const v = nativeCam.view;
         const vp = readViewport();
         const cur = v && camArrayOf(v);
-        if (!cur || !vp || typeof v.moveTo !== 'function') return false;
+        if (!alive()) return false;
+        if (!cur || (!vp && glZoom()===null) || typeof v.moveTo !== 'function') return false;
         try {
             const arr = cur.arr;
             // 高度跟縮放級數的關係用「目前鏡頭高度 ↔ 網址級數」換算（每級一半）
             // 級數優先用地圖真正的：網址剛飛完時還沒更新，拿來換算會飛到錯的級數
-            const z0 = glZoom();
+            const z0 = fit?.initialZ ?? glZoom();
             arr[0] = [arr[0][0] * Math.pow(2, (z0 === null ? vp.zoom : z0) - zoom), lon, lat];
             const target = new cur.cam.constructor(arr);
             const keyBefore = viewportKey();
@@ -5887,10 +6632,21 @@ void main(){
                 const timer = setTimeout(() => resolve(false), NATIVE_CAM_TIMEOUT_MS);
                 v.moveTo(target, null, { H: 0 }, flow, () => { clearTimeout(timer); resolve(true); });
             });
-            if (!done) return false;
+            if (!done || !alive()) return false;
+            if (fit) {
+                // 首次取景不等網址更新，不讓延遲數秒的回呼觸發第二次移動。
+                // [15.03] 舊版把原生動畫耗時算進驗收期限。改從回呼開始，只等有意義的新影格。
+                if(tok===rt.flight) {
+                    fit.callbackMs=Math.round(performance.now()-fit.started);
+                    try { await checkFitLanding(fit,v,()=>alive() && tok===rt.flight); }
+                    catch(e){fit.reason='measurement-error';}
+                }
+                return true;
+            }
             // Google 說飛完了，畫面不一定畫到了：同級跳轉時它馬上回報，新畫面實測晚約 0.7 秒才出來
-            for (let t = 0; t < FLIGHT_DRAWN_WAIT_MS && rt.flight === tok && !drawnAt(lat, lon, zoom); t += 16) await wait(16);
+            for (let t = 0; t < FLIGHT_DRAWN_WAIT_MS && alive() && rt.flight === tok && !drawnAt(lat, lon, zoom); t += 16) await wait(16);
             endFlight(tok);     // 已經飛到了；下面只是等網址更新
+            if (!alive()) return false;
             lastSettled = await waitViewportSettled(keyBefore);
             writeDiag({ step: 'native-fly', target: [+lat.toFixed(5), +lon.toFixed(5), +zoom.toFixed(2)] });
             return true;
@@ -5905,21 +6661,18 @@ void main(){
      * 要讓 (lat, lon) 在 zoom 級時落在可見區中央，畫面（鏡頭）中心該在哪。
      * near＝目前已在該級、目標離可見區中央不到 DEAD_ZONE_PX（不用動）。
      */
-    function visibleCenterCamera(lat, lon, zoom) {
-        const vp = readViewport();
-        if (!vp) return null;
-        const r = canvasRectOf(), a = visibleMapArea();
-        const ax = (a.left + a.right) / 2 - (r.left + r.width / 2);
-        const ay = (a.top + a.bottom) / 2 - (r.top + r.height / 2);
-        const t = projectToPixel(lat, lon, zoom);
-        const ctr = unprojectFromPixel(t.x - ax, t.y - ay, zoom);
-        let near = false;
-        if (Math.abs(vp.zoom - zoom) <= 0.3) {
-            const c = projectToPixel(vp.lat, vp.lon, vp.zoom), p = projectToPixel(lat, lon, vp.zoom);
-            near = Math.hypot(p.x - c.x - ax, p.y - c.y - ay) <= DEAD_ZONE_PX;
-        }
-        return { lat: ctr.lat, lon: ctr.lon, near };
+    // [12.04] 點站與全程共用同一個座標換算、相機呼叫及完成回報。
+    function visibleCenterCamera(lat,lon,zoom,area) {
+        const cv=findMapCanvas();
+        area=area || (cv && state.panel && fitArea(cv));
+        if(!area)return null;
+        const t=projectToPixel(lat,lon,0);
+        const ctr=unprojectFromPixel(t.x*2**zoom-area.ax,t.y*2**zoom-area.ay,zoom);
+        const err=fitError({x:t.x,y:t.y,w:0,h:0},area);
+        const near=!!err && Math.abs(err.z-zoom)<=.3 && Math.hypot(err.dx,err.dy)<=DEAD_ZONE_PX;
+        return {...ctr,zoom,near};
     }
+    const moveCamera = (target,alive,fit) => nativeFlyTo(target.lat,target.lon,target.zoom,alive,fit);
 
     const focusMapOn = (lat, lon) => withFlight(f => focusMapSteps(f, lat, lon));
 
@@ -5928,13 +6681,13 @@ void main(){
         const f = { tok: 0 };
         try { return await steps(f); } finally {
             if (f.tok) endFlight(f.tok);
-            if (!glLive()) noteMapActivity(false);   // 網址更新後由 settleRibbon 重畫
         }
     }
 
     async function focusMapSteps(flight, lat, lon) {
         // 動畫要好幾秒：期間又點了別的格子，或離開路線地圖（進街景、點地點；見 applyPageMode），
         // 這一趟就停手——不然它會在街景裡繼續拖、把網址改回路線（v1.4.0 無頭測試抓到）
+        state.userMoves=(state.userMoves||0)+1;
         const seq = ++state.focusSeq;
         const alive = () => seq === state.focusSeq;
         flight.tok = await quietBeforeMove();   // 先把粗色帶關掉、確定畫面上已經沒有了才動（原生鏡頭與退路都一樣）
@@ -5947,7 +6700,7 @@ void main(){
                 writeDiag({ step: 'skip', reason: '已在可見區中央附近，不動作' });
                 return;
             }
-            if (nc && await nativeFlyTo(nc.lat, nc.lon, MAP_FOCUS_ZOOM)) return;
+            if (nc && await moveCamera(nc,alive)) return;
         }
         // 以下是退路（拖曳＋鍵盤 +／-）：鍵盤縮放以畫面中心為錨，只能把目標放在畫面中心
         if (withinDeadZone(lat, lon)) {
@@ -6069,82 +6822,206 @@ void main(){
         });
     }
 
-    function routeScreenBox(timeline) {
-        const proj = screenProjector();
-        if (!proj) return null;
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        for (const t of timeline) {
-            const p = proj(t.lat, t.lon);
-            if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
-            if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+    // [10.07] 用整條路線的墨卡托外框計算，包含途中繞行處。座標單位為第 0 級的像素。
+    function fitBounds(timeline) {
+        let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+        for (const { lat, lon } of timeline) {
+            const { x, y } = projectToPixel(lat, lon, 0);
+            if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+            l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y);
         }
-        return { minX, minY, maxX, maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+        return r > l || b > t ? { x:(l+r)/2, y:(t+b)/2, w:r-l, h:b-t } : null;
     }
 
-    /** 把路線中心拖到可見區中心；拖曳一次有行程上限，所以讀實際視野重複幾次 */
-    async function panRouteToArea(canvas, timeline) {
-        for (let i = 0; i < PAN_MAX_ITERATIONS; i++) {
-            const box = routeScreenBox(timeline);
-            if (!box) return;
-            const a = visibleMapArea();
-            const dx0 = (a.left + a.right) / 2 - box.cx;
-            const dy0 = (a.top + a.bottom) / 2 - box.cy;
-            if (Math.hypot(dx0, dy0) <= PAN_TOLERANCE_PX) return;
-            const r = canvas.getBoundingClientRect();
-            const dx = Math.max(-r.width * DRAG_MAX_SCREENS, Math.min(r.width * DRAG_MAX_SCREENS, dx0));
-            const dy = Math.max(-r.height * DRAG_MAX_SCREENS, Math.min(r.height * DRAG_MAX_SCREENS, dy0));
-            await smoothPan(canvas, dx, dy, PAN_MIN_MS, findPressPoint(canvas, dx, dy));
-            if (!lastSettled) return;              // 網址沒反映，再拖只會越拖越偏
+    function fitArea(canvas) {
+        const r = canvas.getBoundingClientRect();
+        const left = Math.max(0, r.left, sidebarRightEdge()), top = Math.max(0, r.top);
+        const right = Math.min(r.right, innerWidth);
+        const bottom = Math.min(r.bottom, innerHeight, state.panel.getBoundingClientRect().top);
+        if (right-left < 48 || bottom-top < 48) return null;
+        return { w:right-left, h:bottom-top, ax:(left+right-r.left-r.right)/2, ay:(top+bottom-r.top-r.bottom)/2 };
+    }
+
+    function fitPlan(box, area) {
+        // 端點與線寬至少預留 16 px，小視窗限制在單側 12%。
+        const room = d => Math.min(d*FIT_FILL, Math.max(d-32, d*0.76));
+        const zoom = Math.max(0, Math.min(FIT_MAX_ZOOM, Math.log2(Math.min(room(area.w)/box.w, room(area.h)/box.h))));
+        const mid=unprojectFromPixel(box.x,box.y,0);
+        return visibleCenterCamera(mid.lat,mid.lon,zoom,area);
+    }
+
+    // [10.08] 優先讀實際畫出的相機；沒有 WebGL 時讀已穩定的網址。
+    function fitError(box, area) {
+        let z = glZoom();
+        const cam = bgr.ready ? bgr.cam : glr.cam;
+        let x = cam && (bgr.ready ? cam.x : cam.cx)*256;
+        let y = cam && (bgr.ready ? cam.y : cam.cy)*256;
+        if (![z,x,y].every(Number.isFinite)) {
+            const vp = readViewport();
+            if (!vp) return null;
+            z = vp.zoom;
+            ({x,y} = projectToPixel(vp.lat, vp.lon, 0));
+        }
+        const k = 2**z, dx = area.ax-(box.x-x)*k, dy = area.ay-(box.y-y)*k;
+        const fits = box.w*k+2*Math.abs(dx) <= area.w-16 && box.h*k+2*Math.abs(dy) <= area.h-16;
+        return { z, dx, dy, fits };
+    }
+
+    // [14.02] 將本次顯示的投影換成 CSS 像素。只接受北向、無傾斜的地圖。
+    // Google 繪製圖磚時也會上傳相機，最後一次上傳不一定是螢幕所用的那一組。
+    function fitProjection(cv) {
+        if (bgr.ready) {
+            const c=bgr.cam;
+            return c && [c.x,c.y,c.z].every(Number.isFinite) ?
+                {x:c.x*256,y:c.y*256,z:c.z,frame:c} : null;
+        }
+        const f=glr.fitFrame;
+        if(!f || f.cv!==cv)return null;
+        const {cam:c}=f, m=c.M, r=cv.getBoundingClientRect();
+        if(!m || !m[15] || Math.abs(m[1])+Math.abs(m[4])>1e-6 ||
+            Math.abs(m[3])+Math.abs(m[7])>1e-8)return null;
+        const sx=c.S*m[0]*r.width/(512*m[15]),sy=-c.S*m[5]*r.height/(512*m[15]);
+        if(!(sx>0 && sy>0) || Math.abs(sy/sx-1)>.02)return null;
+        const x=c.cx*256-m[12]*r.width/(2*m[15]*sx);
+        const y=c.cy*256+m[13]*r.height/(2*m[15]*sy);
+        return [x,y,sx,sy].every(Number.isFinite) ? {x,y,z:Math.log2(sx),frame:f} : null;
+    }
+
+    function fitMeasurement(box,cv) {
+        const area=fitArea(cv), p=fitProjection(cv);
+        if(!area || !p)return null;
+        const k=2**p.z, dx=area.ax-(box.x-p.x)*k, dy=area.ay-(box.y-p.y)*k;
+        const fill=Math.max(box.w/area.w,box.h/area.h)*k;
+        const fits=box.w*k+2*Math.abs(dx)<=area.w-16 && box.h*k+2*Math.abs(dy)<=area.h-16;
+        return {area,p,z:p.z,dx,dy,fill,fits};
+    }
+
+    // [14.03] 只在首次全程取景使用。鏡頭回報完成後等新畫面穩定，
+    // 偏差仍大才做一次 H=2 無動畫修正。沒有新畫面、使用者接手或逾時都不補動作。
+    async function checkFitLanding(options,v,alive) {
+        const {box,cv,before}=options;
+        const valid=()=>alive() && cv.isConnected && v===nativeCam.view && findMapCanvas()===cv;
+        const deadline=performance.now()+1050;
+        options.reason='no-new-frame';
+        // [15.03] 回呼可能早於畫面，且第一張看似到位的影格可能隨側欄動畫被替換。
+        const began=performance.now();
+        let prev=null,stable=0;
+        while(valid() && performance.now()<deadline) {
+            await wait(20);
+            if(!valid() || performance.now()>=deadline)return;
+            const a=fitMeasurement(box,cv);
+            if(!a || a.p.frame===before){options.reason=a?'stale-frame':'no-projection';prev=null;stable=0;continue;}
+            const plan=fitPlan(box,a.area);
+            options.reason='unstable';
+            const ok=a.fits && Math.abs(plan.zoom-a.z)<.015 && Math.hypot(a.dx,a.dy)<=4;
+            stable=prev && Math.abs(a.z-prev.z)<.001 && Math.hypot(a.dx-prev.dx,a.dy-prev.dy)<1 ? stable+1 : 0;
+            prev=a;
+            if(stable<4 || performance.now()-began<160)continue;
+            if(ok){options.reason='on-target';return;}
+            options.reason='camera-mismatch';
+            const cur=camArrayOf(v);
+            if(!cur)return;
+            const [height,lon,lat]=cur.arr[0],center=projectToPixel(lat,lon,0);
+            // [16.05] Firefox 在要求 11.2425、11.5283、11.7507 時都停在 11。
+            // 僅當畫面穩定落在相鄰整數級，才以可容納路線的整數重算中心。
+            const integer=Math.round(a.z), floor=Math.floor(plan.zoom);
+            const snapped=Math.abs(a.z-integer)<.0001 && Math.abs(plan.zoom-integer)>.015 &&
+                (integer===floor || integer===floor+1);
+            const goal=snapped?floor:plan.zoom;
+            options.effective=goal;
+            const k=2**a.z, scale=2**goal;
+            if(snapped && integer===floor && a.fits && Math.hypot(a.dx,a.dy)<=4){
+                options.reason='integer-centered';return;
+            }
+            // 實測原生鏡頭中心與可見畫布中心的偏移。縮放後以新倍率換回世界座標。
+            const ox=(center.x-a.p.x)*k,oy=(center.y-a.p.y)*k;
+            if(!(height>0) || Math.abs(plan.zoom-a.z)>2 ||
+                Math.abs(ox)>cv.clientWidth*.5 || Math.abs(oy)>cv.clientHeight*.5)return;
+            const pos=unprojectFromPixel(box.x+(ox-a.area.ax)/scale,box.y+(oy-a.area.ay)/scale,0);
+            const h=snapped && integer===floor ? height : height*k/scale;
+            if(![pos.lat,pos.lon,h].every(Number.isFinite) || !valid())return;
+            cur.arr[0]=[h,pos.lon,pos.lat];
+            const target=new cur.cam.constructor(cur.arr);
+            writeDiag({step:'fit-adjust',fill:a.fill,dx:a.dx,dy:a.dy,zoom:a.z,target:plan.zoom,effective:goal});
+            const last=a.p.frame;
+            try {
+                v.moveTo(target,null,{H:2},nativeFlow(),()=>{});
+                options.corrected=true;options.reason='adjust-sent';
+            }catch(e){options.reason='adjust-failed';writeDiag({step:'fit-adjust-failed'});return;}
+            for(let i=0;i<12 && valid();i++){
+                await wait(16);
+                if(!valid())return;
+                const m=fitMeasurement(box,cv);
+                if(m && m.p.frame!==last && m.fits && Math.abs(m.z-goal)<.015 && Math.hypot(m.dx,m.dy)<=4){options.reason=snapped?'integer-centered':'adjusted';return;}
+            }
+            return;
         }
     }
 
     const fitRouteIntoView = () => withFlight(fitRouteSteps);
-
     async function fitRouteSteps(flight) {
-        flight.tok = await quietBeforeMove();
-        const view = state.view;
-        const canvas = findMapCanvas();
-        const vp = readViewport();
-        if (!view || !canvas || !vp || !view.timeline || view.timeline.length < 2) return;
-        const tl = view.timeline;
-        document.documentElement.removeAttribute('data-' + PREFIX + '-log');   // 每次打開重新記錄
-        const box = routeScreenBox(tl);
-        const a = visibleMapArea();
-        const w = Math.max(1, box.maxX - box.minX), h = Math.max(1, box.maxY - box.minY);
-        const fit = vp.zoom + Math.log2(Math.min((a.right - a.left) / w, (a.bottom - a.top) / h));
-        const target = Math.max(MIN_WORK_ZOOM, Math.min(FIT_MAX_ZOOM, fit));
-        const inside = box.minX >= a.left && box.maxX <= a.right && box.minY >= a.top && box.maxY <= a.bottom;
-        const routeKey = routeSignature(location.href);
-        writeDiag({ step: 'fit-plan', zoom: vp.zoom, target: +target.toFixed(2), inside,
-            box: [box.minX, box.minY, box.maxX, box.maxY].map(Math.round), area: [a.left, a.top, a.right, a.bottom] });
-        // 已經整條在可見區、而且不會小到看不清楚（再拉近不到一級）就不動
-        if (inside && target - vp.zoom < 1) return;
-        // Google 鏡頭動畫：縮放可以有小數，一次把路線外框中心放到可見區中心
-        {
-            const c = projectToPixel(vp.lat, vp.lon, vp.zoom);       // 畫面中心（世界像素）
-            const r = canvasRectOf();
-            const bx = c.x + (box.cx - (r.left + r.width / 2));
-            const by = c.y + (box.cy - (r.top + r.height / 2));
-            const ax = (a.left + a.right) / 2 - (r.left + r.width / 2);
-            const ay = (a.top + a.bottom) / 2 - (r.top + r.height / 2);
-            const k = Math.pow(2, target - vp.zoom);
-            // 目標級數下：路線中心要落在可見區中心 → 畫面中心＝路線中心 − 可見區偏移
-            const ctr = unprojectFromPixel(bx * k - ax, by * k - ay, target);
-            if (await nativeFlyTo(ctr.lat, ctr.lon, target)) {
-                writeDiag({ step: 'fit-done', zoom: target, native: true });
-                return;
-            }
+        const view=state.view,seq=state.focusSeq,manual=state.fitSeq ?? (state.userMoves||0), key=routeSignature(location.href);
+        const alive = () => state.active && state.view === view && state.panel && state.focusSeq === seq && manual===(state.userMoves||0) && state.pageMode==='route' &&
+            !state.routeMismatch && routeSignature(location.href) === key;
+        if (!view || !view.timeline || !alive()) {
+            writeDiag({step:'fit-skip',reason:'inactive-or-taken-over'}); return;
         }
-        // 拉近前先平移：拉近以畫布中心為錨點，先把路線帶到中間，拉近後才不會跑出畫面
-        if (target > vp.zoom) await panRouteToArea(canvas, tl);
-        // 縮放只能整級（鍵盤 +／-）：往下取整，寧可多縮小一點，也不要拉太近讓路線跑出可見區
-        if (Math.abs(target - vp.zoom) > ZOOM_TOLERANCE) await smoothZoom(canvas, Math.floor(target - vp.zoom + 1e-6));
-        await panRouteToArea(canvas, tl);
-        if (routeSignature(location.href) !== routeKey) warn('移動地圖時路線被改動了（拖到路線？）');
-        const end = readViewport();
-        writeDiag({ step: 'fit-done', zoom: end ? end.zoom : null, box: (() => {
-            const b = routeScreenBox(tl); return b ? [b.minX, b.minY, b.maxX, b.maxY].map(Math.round) : null; })() });
+        const box = fitBounds(view.timeline);
+        if (!box) return;
+        let canvas, area, prev, stable = 0;
+        // 等側欄動畫和表格尺寸穩定，最多等待 360 ms。
+        for (let i=0; i<12 && alive(); i++) {
+            await wait(30);
+            if (!alive()) return;
+            canvas = findMapCanvas();
+            area = canvas && fitArea(canvas);
+            const k = area && Object.values(area).map(Math.round).join();
+            stable = k && k === prev ? stable+1 : 0;
+            prev = k;
+            if (stable >= 5 && !rt.moving) break;
+        }
+        if (!area || !alive()) return;
+        if(!nativeCam.view || !glLive()) { armNativeCamera(); askGoogleToDraw(); wakeMap(); }
+        // 實際飛行前重讀面板。16px 安全距離或 94% 其中較保守者優先。
+        canvas=findMapCanvas(); if(!canvas)return;
+        area=fitArea(canvas);
+        if(!area)return;
+        const plan=fitPlan(box,area);
+        const measured=fitMeasurement(box,canvas), err=measured || fitError(box,area);
+        const centered = () => Math.hypot(err.dx, err.dy) <= Math.min(4, PAN_TOLERANCE_PX);
+        if (!err || (centered() && err.fits && Math.abs(plan.zoom-err.z)<0.015)) {
+            writeDiag({step:'fit-skip',reason:err?'already-centered':'no-camera',area,zoom:err?.z}); return;
+        }
+        // [14.04] 預先扣除投影偏移。保留點站原有的飛行入口與 17 級設定。
+        const fit={box,cv:canvas,before:measured?.p.frame,initialZ:measured?.z,corrected:false};
+        const cur=camArrayOf(nativeCam.view);
+        if(measured && cur){
+            const [,lon,lat]=cur.arr[0], c=projectToPixel(lat,lon,0);
+            const ox=(c.x-measured.p.x)*2**err.z,oy=(c.y-measured.p.y)*2**err.z;
+            if(Math.abs(ox)<canvas.clientWidth*.25 && Math.abs(oy)<canvas.clientHeight*.25)
+                Object.assign(plan,unprojectFromPixel(box.x+(ox-area.ax)/2**plan.zoom,box.y+(oy-area.ay)/2**plan.zoom,0));
+        }
+        writeDiag({step:'fit-plan',area,target:plan.zoom,zoom:err.z,canvas:[canvas.clientWidth,canvas.clientHeight],panelTop:state.panel.getBoundingClientRect().top,visible:!!measured});
+        flight.tok = await quietBeforeMove();
+        if (!alive()) return;
+        // [12.06] 只透過原生鏡頭定位，不在幾秒後送出模擬拖曳。驗收用實測值。
+        fit.started=performance.now();
+        const sent=await moveCamera(plan,alive,fit);
+        if (!alive())return;
+        const finalArea=fitArea(canvas), live=fitMeasurement(box,canvas), actual=live || (finalArea&&fitError(box,finalArea));
+        if(actual){
+            const fill=Math.max(box.w/finalArea.w,box.h/finalArea.h)*2**actual.z;
+            const goal=fitPlan(box,finalArea).zoom;
+            writeDiag({step:'fit-done',sent,target:goal,fill,dx:actual.dx,dy:actual.dy,zoom:actual.z,
+                reason:fit.reason||'not-sent',callbackMs:fit.callbackMs,area:finalArea,
+                frameAge:glr.fitFrame?.at ? Math.round(performance.now()-glr.fitFrame.at):null,
+                urlZoom:readViewport()?.zoom,requestedPx:Math.round(box.h*2**goal),actualPx:Math.round(box.h*2**actual.z),
+                effective:fit.effective??goal,visible:!!live,corrected:fit.corrected,accepted:!!live && actual.fits &&
+                    Math.hypot(actual.dx,actual.dy)<=4 && Math.abs((fit.effective??goal)-actual.z)<.015});
+            glRequestRedraw();
+        }
     }
+
 
     function canvasRectOf() {
         const el = findMapCanvas();
@@ -6158,13 +7035,25 @@ void main(){
         return !!(CP && 'transferControlToOffscreen' in CP.prototype);
     }
 
-    /** 回傳最大的那張地圖畫布「元素」——呼叫端會直接對它取尺寸與派送事件 */
+    // [15.04] 優先使用實際繪製色帶的可見畫布，排除隱藏、離屏的大型輔助畫布。
     function findMapCanvas() {
-        const best = [...document.querySelectorAll('canvas')]
-            .map(el => ({ el, r: el.getBoundingClientRect() }))
-            .filter(o => o.r.width > 200 && o.r.height > 200)
-            .sort((a, b) => b.r.width * b.r.height - a.r.width * a.r.height)[0];
-        return best ? best.el : null;
+        const visibleArea=el=>{
+            if(!el?.isConnected)return 0;
+            const r=el.getBoundingClientRect();
+            const w=Math.min(innerWidth,r.right)-Math.max(0,r.left);
+            const h=Math.min(innerHeight,r.bottom)-Math.max(0,r.top);
+            if(w<=200 || h<=200)return 0;
+            const style=getComputedStyle(el);
+            return style.visibility==='visible' && style.opacity!=='0' ? w*h : 0;
+        };
+        const current=!bgr.ready && glr.fitFrame?.cv;
+        if(current && visibleArea(current))return current;
+        let best=null,size=0;
+        for(const cv of document.querySelectorAll('canvas')){
+            const area=visibleArea(cv);
+            if(area>size){best=cv;size=area;}
+        }
+        return best;
     }
 
     /** 從網址讀出目前視野。Google 會把視野寫進網址，所以這是可靠的來源 */
@@ -6263,7 +7152,7 @@ void main(){
      * 按鍵間隔 KEY_ZOOM_GAP_MS：60 ms 時連按三次只走兩級，150 ms 三次都有算（同日實測）。
      * 回傳實際縮了幾級（整數；deltaZoom 四捨五入）。
      */
-    async function smoothZoom(canvas, deltaZoom) {
+    async function smoothZoom(canvas, deltaZoom, alive = () => true) {
         const steps = Math.round(deltaZoom);
         if (!steps) return 0;
         // 自己取動作前的 key。先前由呼叫端傳入，只要傳到舊的 key，
@@ -6274,6 +7163,7 @@ void main(){
         const KE = w.KeyboardEvent || KeyboardEvent;
         const inward = steps > 0;
         for (let i = 0; i < Math.abs(steps); i++) {
+            if (!alive()) return i;
             canvas.dispatchEvent(new KE('keydown', {
                 bubbles: true, cancelable: true, composed: true, view: w,
                 key: inward ? '+' : '-', code: inward ? 'Equal' : 'Minus', keyCode: inward ? 187 : 189,
@@ -6412,15 +7302,6 @@ void main(){
                 // 左側面板開關、視窗大小變了才重排：這裡每次 DOM 變動都會跑，重排會強制版面計算
                 const lk = sidebarRightEdge() + '|' + innerWidth;
                 if (lk !== state.layoutKey) { state.layoutKey = lk; layoutPanel(); }
-                // Google 自己移動地圖（點地點、按縮放鈕、鍵盤）時網址的 @ 會變，色帶要跟著重畫。
-                // 只在網址「這次跟上次看到的不同」時才算一次操作：Google 的 DOM 一直在變，
-                // 拿「跟畫的時候不同」判斷的話，每次變動都會把等待重新計時，色帶永遠回不來
-                const rb = state.ribbon;
-                const vk = viewportKey();
-                if (rb && vk !== rb.seenKey) {
-                    rb.seenKey = vk;
-                    if (vk !== rb.drawnKey) noteMapActivity(false);
-                }
                 scheduleRerunIfRouteChanged();
             });
         };
@@ -6433,20 +7314,7 @@ void main(){
 
         // 視窗尺寸變動時重排面板——跟上面的 schedule 分開，因為 schedule 也會被
         // 面板自己內部的捲動觸發（scroll 監聽用了 capture），不需要每次都重排。
-        window.addEventListener('resize', () => { if (state.active) { layoutPanel(); drawRibbon(); } });
-        // 地圖一被操作就淡出色帶：按下（拖動）、滾輪、方向鍵與 +／−。
-        // 自己面板裡的操作不算；按住期間不重畫，放開後才開始等網址穩定。
-        const onActivity = ev => {
-            if (!state.active || !state.ribbon) return;
-            if (state.panel && state.panel.contains(ev.target)) return;
-            if (ev.type === 'keydown' && !/^(Arrow|\+|-|=|PageUp|PageDown)/.test(ev.key)) return;
-            noteMapActivity(ev.type === 'pointerdown' || ev.type === 'mousedown');
-        };
-        ['pointerdown', 'mousedown', 'wheel', 'keydown'].forEach(t =>
-            window.addEventListener(t, onActivity, { capture: true, passive: true }));
-        ['pointerup', 'mouseup', 'pointercancel'].forEach(t => window.addEventListener(t, () => {
-            if (state.ribbon && state.ribbon.pressed) { state.ribbon.pressed = false; noteMapActivity(false); }
-        }, { capture: true, passive: true }));
+        window.addEventListener('resize', () => { if (bgr.on && bgr.port) bgr.port.postMessage({dpr:pageWindow().devicePixelRatio||1}); if (state.active) { layoutPanel(); drawRibbon(); } });
 
         // Google Maps 是 SPA，換路線只改網址不重新載入頁面。
         // MutationObserver 多半也會被觸發，但直接監看網址變化比較直接可靠：
@@ -6467,6 +7335,7 @@ void main(){
     // 攔截器必須最先架好——實測「直接開啟已規劃好的網址」時，
     // directions 請求在頁面載入的最初期（0.00s）就發出，晚一步就錯過。
     armInterceptors();
+    armPointerWatch();
     armGlHook();
     // 原生鏡頭：Google 的程式載好就先包好，讓頁面載入時的那幾幀就記下地圖畫面物件。
     // v1.12.0 是點了才包：地圖靜止時沒有幀，300 ms 內拿不到 → 退回舊拖曳（使用者看到「先甩出去再拉回來」）
