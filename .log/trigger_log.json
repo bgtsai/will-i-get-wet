@@ -1,9 +1,5 @@
 [
   {
-    "created_at_tw": "2026-12-09T15:49:26+08:00",
-    "trigger_event": "schedule"
-  },
-  {
     "created_at_tw": "2026-12-10T07:37:48+08:00",
     "trigger_event": "schedule"
   },
@@ -597,6 +593,10 @@
   },
   {
     "created_at_tw": "2026-12-23T15:33:10+08:00",
+    "trigger_event": "workflow_dispatch"
+  },
+  {
+    "created_at_tw": "2026-12-23T16:33:11+08:00",
     "trigger_event": "workflow_dispatch"
   }
 ]
